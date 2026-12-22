@@ -45,6 +45,7 @@ type Entry struct {
 type Backups struct {
 	Dir       string // the backups folder
 	CoversDir string
+	IconDir   string
 	Store     *store.Store
 	Version   string
 	Log       *slog.Logger
@@ -55,7 +56,7 @@ type Backups struct {
 
 // New makes a Backups for a data folder.
 func New(dataDir string, st *store.Store, version string, log *slog.Logger) *Backups {
-	return &Backups{Dir: filepath.Join(dataDir, "backups"), CoversDir: filepath.Join(dataDir, "covers"), Store: st, Version: version, Log: log, now: time.Now}
+	return &Backups{Dir: filepath.Join(dataDir, "backups"), CoversDir: filepath.Join(dataDir, "covers"), IconDir: filepath.Join(dataDir, "icon"), Store: st, Version: version, Log: log, now: time.Now}
 }
 
 const layout = "2006-01-02-150405"
@@ -98,7 +99,7 @@ func (b *Backups) create(kind string) (Entry, error) {
 		return Entry{}, err
 	}
 	defer os.Remove(tmp.Name())
-	if err := archive.Write(tmp, snap.Library(), b.CoversDir, b.Version, now); err != nil {
+	if err := archive.Write(tmp, snap.Library(), archive.Folders{Covers: b.CoversDir, Icon: b.IconDir}, b.Version, now); err != nil {
 		tmp.Close()
 		return Entry{}, fmt.Errorf("write backup: %w", err)
 	}
@@ -226,9 +227,23 @@ func (b *Backups) restore(ctx context.Context, r io.ReaderAt, size int64) error 
 		b.removeCovers(written)
 		return fmt.Errorf("restore covers: %w", err)
 	}
-	if err := b.Store.Replace(ctx, a.Library); err != nil {
+	icon, had := a.Library.Settings.Icon, before.Settings.Icon
+	whole, err := a.ExtractIcon(b.IconDir)
+	if !whole {
+		a.Library.Settings.Icon = "" // back to Bookshelf's own
+	}
+	if err == nil {
+		err = b.Store.Replace(ctx, a.Library)
+	}
+	if err != nil {
 		b.removeCovers(written)
+		if icon != had {
+			covers.RemoveIcon(b.IconDir, icon)
+		}
 		return err
+	}
+	if had != a.Library.Settings.Icon {
+		covers.RemoveIcon(b.IconDir, had)
 	}
 	var replaced []string
 	for _, bk := range before.Books {

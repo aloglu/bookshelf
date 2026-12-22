@@ -195,7 +195,7 @@ func TestImportAnArchiveFromAnotherLibrary(t *testing.T) {
 	src, srcStore, _ := setup(t)
 	fill(t, src, srcStore)
 	var arc bytes.Buffer
-	if err := archive.Write(&arc, srcStore.Snapshot().Library(), src.CoversDir, "test", time.Now()); err != nil {
+	if err := archive.Write(&arc, srcStore.Snapshot().Library(), archive.Folders{Covers: src.CoversDir}, "test", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -277,7 +277,7 @@ func TestAnImportedCoverIsOnlyEverAFileName(t *testing.T) {
 		os.WriteFile(filepath.Join(dir, "secret.webp"), []byte("TOP SECRET"), 0o600)
 		lib := store.Library{Settings: store.DefaultSettings(), Books: []store.Book{{ID: "x", Title: "X", Cover: cover, SpineColor: "red;}", SpineTextColor: "#ffffff"}}}
 		var trap bytes.Buffer
-		if err := archive.Write(&trap, lib, t.TempDir(), "test", time.Now()); err != nil {
+		if err := archive.Write(&trap, lib, archive.Folders{Covers: t.TempDir()}, "test", time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		if added, _, err := importFile(b, "trap.bookshelf", trap.Bytes()); err != nil || added != 1 {
@@ -287,7 +287,7 @@ func TestAnImportedCoverIsOnlyEverAFileName(t *testing.T) {
 			t.Fatalf("%s: kept as %q, %q, %q", cover, bk.Cover, bk.SpineColor, bk.SpineTextColor)
 		}
 		var out bytes.Buffer
-		if err := archive.Write(&out, st.Snapshot().Library(), b.CoversDir, "test", time.Now()); err != nil {
+		if err := archive.Write(&out, st.Snapshot().Library(), archive.Folders{Covers: b.CoversDir}, "test", time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		if bytes.Contains(out.Bytes(), []byte("TOP SECRET")) {
@@ -324,5 +324,61 @@ func TestAnUploadUnderWaySurvivesImportsAndRestores(t *testing.T) {
 	}
 	if fileExists(filepath.Join(b.CoversDir, aus.Cover)) || fileExists(filepath.Join(b.CoversDir, covers.ThumbName(aus.Cover))) {
 		t.Fatal("the cover of a book that is gone was left behind")
+	}
+}
+
+// The library's own icon comes back with a backup, on this computer after the
+// icon was changed and on another one. A backup that names an icon but doesn't
+// hold it (made before 3.0) goes back to Bookshelf's own.
+func TestTheIconComesBackWithABackup(t *testing.T) {
+	b, st, dir := setup(t)
+	name, err := covers.SaveIcon(b.IconDir, bytes.NewReader(pngCover()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.UpdateSettings(ctx, func(s *store.Settings) { s.Icon = name })
+	e, err := b.Create(Manual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	there := func(b *Backups, name string) (n int) {
+		for _, f := range covers.IconFiles(name) {
+			if fileExists(filepath.Join(b.IconDir, f)) {
+				n++
+			}
+		}
+		return n
+	}
+
+	newer, _ := covers.SaveIcon(b.IconDir, bytes.NewReader(pngCover()))
+	st.UpdateSettings(ctx, func(s *store.Settings) { s.Icon = newer })
+	covers.RemoveIcon(b.IconDir, name)
+	if err := b.Restore(ctx, e.Name); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Snapshot().Settings.Icon; got != name || there(b, name) != len(covers.IconSizes) {
+		t.Fatalf("the icon after a restore: %q with %d files", got, there(b, name))
+	}
+	if there(b, newer) != 0 {
+		t.Fatal("the icon that was replaced left its files behind")
+	}
+
+	raw, _ := os.ReadFile(filepath.Join(dir, "backups", e.Name))
+	other, otherStore, _ := setup(t)
+	if err := other.RestoreFrom(ctx, bytes.NewReader(raw), int64(len(raw))); err != nil {
+		t.Fatal(err)
+	}
+	if otherStore.Snapshot().Settings.Icon != name || there(other, name) != len(covers.IconSizes) {
+		t.Fatal("the icon didn't come along to another computer")
+	}
+
+	var without bytes.Buffer
+	archive.Write(&without, st.Snapshot().Library(), archive.Folders{Covers: b.CoversDir, Icon: t.TempDir()}, "2.1.1", time.Now())
+	third, thirdStore, _ := setup(t)
+	if err := third.RestoreFrom(ctx, bytes.NewReader(without.Bytes()), int64(without.Len())); err != nil {
+		t.Fatal(err)
+	}
+	if got := thirdStore.Snapshot().Settings.Icon; got != "" {
+		t.Fatalf("an icon that isn't there is still named: %q", got)
 	}
 }

@@ -1,7 +1,8 @@
 // Package archive reads and writes Bookshelf archives (.bookshelf files), the
 // one format used for backups and for full exports: a zip holding
 // manifest.json, library.json (books, readings, notes and highlights, and
-// settings; never sessions) and every cover under covers/.
+// settings; never sessions), every cover under covers/ and the library's own
+// icon, if it has one, under icon/.
 package archive
 
 import (
@@ -54,8 +55,11 @@ type Manifest struct {
 // ErrNotArchive means the file isn't a Bookshelf archive.
 var ErrNotArchive error = &store.InvalidError{Msg: "This isn’t a Bookshelf archive."}
 
-// Write writes lib and the covers it uses (read from coversDir) to w.
-func Write(w io.Writer, lib store.Library, coversDir, version string, now time.Time) error {
+// Folders are where a library keeps its pictures.
+type Folders struct{ Covers, Icon string }
+
+// Write writes lib, the covers it uses and its icon (read from dirs) to w.
+func Write(w io.Writer, lib store.Library, dirs Folders, version string, now time.Time) error {
 	z := zip.NewWriter(w)
 	put := func(name string, modified time.Time) (io.Writer, error) {
 		return z.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: modified})
@@ -80,7 +84,14 @@ func Write(w io.Writer, lib store.Library, coversDir, version string, now time.T
 			continue
 		}
 		for _, name := range []string{b.Cover, covers.ThumbName(b.Cover)} {
-			if err := addFile(z, put, coversDir, name); err != nil {
+			if err := addFile(z, dirs.Covers, "covers/", name); err != nil {
+				return err
+			}
+		}
+	}
+	if lib.Settings.Icon != "" {
+		for _, name := range covers.IconFiles(lib.Settings.Icon) {
+			if err := addFile(z, dirs.Icon, "icon/", name); err != nil {
 				return err
 			}
 		}
@@ -88,10 +99,10 @@ func Write(w io.Writer, lib store.Library, coversDir, version string, now time.T
 	return z.Close()
 }
 
-func addFile(z *zip.Writer, put func(string, time.Time) (io.Writer, error), dir, name string) error {
+func addFile(z *zip.Writer, dir, folder, name string) error {
 	f, err := os.Open(filepath.Join(dir, name))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil // a missing cover file shouldn't stop a backup
+		return nil // a missing picture shouldn't stop a backup
 	}
 	if err != nil {
 		return err
@@ -101,8 +112,8 @@ func addFile(z *zip.Writer, put func(string, time.Time) (io.Writer, error), dir,
 	if err != nil {
 		return err
 	}
-	// Covers are already compressed; store them as they are.
-	out, err := z.CreateHeader(&zip.FileHeader{Name: "covers/" + name, Method: zip.Store, Modified: info.ModTime()})
+	// Pictures are already compressed; store them as they are.
+	out, err := z.CreateHeader(&zip.FileHeader{Name: folder + name, Method: zip.Store, Modified: info.ModTime()})
 	if err != nil {
 		return err
 	}
@@ -115,10 +126,11 @@ type Archive struct {
 	Manifest Manifest
 	Library  store.Library
 	covers   map[string]*zip.File
+	icon     map[string]*zip.File
 }
 
-// Open reads an archive's manifest and library; covers are extracted later
-// with Extract.
+// Open reads an archive's manifest and library; its pictures are extracted
+// later with Extract and ExtractIcon.
 func Open(r io.ReaderAt, size int64) (*Archive, error) {
 	z, err := zip.NewReader(r, size)
 	if err != nil {
@@ -127,7 +139,7 @@ func Open(r io.ReaderAt, size int64) (*Archive, error) {
 	if len(z.File) > maxEntries {
 		return nil, bad("the archive holds too many files")
 	}
-	a := &Archive{covers: map[string]*zip.File{}}
+	a := &Archive{covers: map[string]*zip.File{}, icon: map[string]*zip.File{}}
 	var total uint64
 	var manifest, library *zip.File
 	for _, f := range z.File {
@@ -144,6 +156,8 @@ func Open(r io.ReaderAt, size int64) (*Archive, error) {
 				return nil, bad("the archive holds an unexpected file %q", f.Name)
 			}
 			a.covers[name] = f
+		case strings.HasPrefix(f.Name, "icon/"):
+			a.icon[strings.TrimPrefix(f.Name, "icon/")] = f // only ever looked up by the names an icon's files have
 		}
 	}
 	if total > maxUnpacked {
@@ -257,6 +271,33 @@ func (a *Archive) Extract(dir string) ([]string, error) {
 		written = append(written, name)
 	}
 	return written, nil
+}
+
+// ExtractIcon copies the library's own icon into dir. It reports whether the
+// icon is there now, whole: an archive made before icons were kept in them may
+// name one whose files are long gone.
+func (a *Archive) ExtractIcon(dir string) (bool, error) {
+	name := a.Library.Settings.Icon
+	if !covers.ValidIconName(name) {
+		return false, nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return false, err
+	}
+	for _, file := range covers.IconFiles(name) {
+		dest := filepath.Join(dir, file)
+		if _, err := os.Stat(dest); err == nil {
+			continue
+		}
+		f, ok := a.icon[file]
+		if !ok {
+			return false, nil
+		}
+		if err := extractOne(f, dest); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func extractOne(f *zip.File, dest string) error {

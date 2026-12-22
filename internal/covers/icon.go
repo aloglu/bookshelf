@@ -26,6 +26,15 @@ var iconName = regexp.MustCompile(`^[0-9a-f]{16}$`)
 // IconFile is the file for the icon called name at a size.
 func IconFile(name string, size int) string { return fmt.Sprintf("%s-%d.png", name, size) }
 
+// IconFiles are all the files of the icon called name.
+func IconFiles(name string) []string {
+	files := make([]string, len(IconSizes))
+	for i, size := range IconSizes {
+		files[i] = IconFile(name, size)
+	}
+	return files
+}
+
 // ValidIconName reports whether name could be an icon SaveIcon wrote.
 func ValidIconName(name string) bool { return iconName.MatchString(name) }
 
@@ -70,8 +79,8 @@ func RemoveIcon(dir, name string) error {
 		return nil
 	}
 	var errs []error
-	for _, size := range IconSizes {
-		if err := os.Remove(filepath.Join(dir, IconFile(name, size))); err != nil && !errors.Is(err, os.ErrNotExist) {
+	for _, file := range IconFiles(name) {
+		if err := os.Remove(filepath.Join(dir, file)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, err)
 		}
 	}

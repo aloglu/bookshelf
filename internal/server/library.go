@@ -152,7 +152,7 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request) {
 		// Streamed straight to the browser: an archive with covers can be large.
 		w.Header().Set("Content-Type", "application/zip")
 		w.Header().Set("Content-Disposition", `attachment; filename="bookshelf-`+stamp+archive.Extension+`"`)
-		if err := archive.Write(w, snap.Library(), s.CoversDir(), s.Version, time.Now()); err != nil {
+		if err := archive.Write(w, snap.Library(), archive.Folders{Covers: s.CoversDir(), Icon: s.IconDir()}, s.Version, time.Now()); err != nil {
 			s.Log.Error("export failed", "err", err)
 		}
 		return
