@@ -334,6 +334,8 @@ Guides for people running Bookshelf, step by step, saying what they should see, 
 
 - 2026-12-23, ready for **Bookshelf 3.0.0**: a second audit of the branch found no security problems and one small bug (clearing a passkey's name renamed it), fixed; a test covers synced passkeys, as iPhones make. The owner chose to release without trying it on a device first. The version set to 3.0.0.
 
+- 2026-12-23, **Bookshelf 3.0.0 released** (https://github.com/aloglu/bookshelf/releases/tag/v3.0.0): `v3.0` fast-forwarded into `main` after its CI passed, tag `v3.0.0`; images on `ghcr.io/aloglu/bookshelf` (`3.0.0`, `3`, `latest`, amd64 and arm64; `2` stays at 2.1.1) and the programs for Linux, macOS and Windows, checked against `SHA256SUMS` and the Linux one reporting 3.0.0. The published image was tried on a copy of the owner's library first. The release notes were written for the release page.
+
 ## Follow-ups
 
 - **Real passkeys (3.0):** the tests use simulated ones. Note here what the owner's devices show: iPhone Safari with iCloud Keychain, the desktop browsers, a password manager.
