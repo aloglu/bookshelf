@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -17,8 +18,10 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/aloglu/bookshelf/internal/auth"
+	"github.com/aloglu/bookshelf/internal/auth/authtest"
 	"github.com/aloglu/bookshelf/internal/backup"
 	"github.com/aloglu/bookshelf/internal/lookup"
 	"github.com/aloglu/bookshelf/internal/store"
@@ -31,6 +34,7 @@ type env struct {
 	visitor *http.Client
 	st      *store.Store
 	dir     string
+	key     *authtest.Passkey // the owner's passkey
 }
 
 func setup(t *testing.T) *env {
@@ -41,21 +45,48 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	a, err := auth.New(st, "admin", auth.Plain("secret"), "")
-	if err != nil {
-		t.Fatal(err)
-	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	s := &Server{Store: st, Auth: a, Lookup: lookup.New("", "test"), Backups: backup.New(dir, st, "test", log), DataDir: dir, Version: "test", Log: log,
+	s := &Server{Store: st, Auth: auth.New(st, dir), Lookup: lookup.New("", "test"), Backups: backup.New(dir, st, "test", log), DataDir: dir, Version: "test", Log: log,
 		Web: fstest.MapFS{"index.html": {Data: []byte(testPage)}}}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 	jar, _ := cookiejar.New(nil)
 	e := &env{t: t, srv: srv, owner: &http.Client{Jar: jar}, visitor: &http.Client{}, st: st, dir: dir}
-	if code, _ := e.do(e.owner, "POST", "/api/session", map[string]string{"user": "admin", "password": "secret"}); code != 200 {
-		t.Fatalf("sign in: %d", code)
+	e.key = authtest.New()
+	if code, body := e.makePasskey(e.owner, e.key, "Test", e.setupCode()); code != 201 {
+		t.Fatalf("make a passkey: %d %v", code, body)
 	}
 	return e
+}
+
+// site is where the tests' browser says it is: passkeys don't work at the test server's 127.0.0.1.
+const site = "http://localhost"
+
+func (e *env) setupCode() string {
+	e.t.Helper()
+	code, err := auth.NewCode(e.dir)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return code
+}
+
+func (e *env) makePasskey(c *http.Client, k *authtest.Passkey, name, code string) (int, map[string]any) {
+	e.t.Helper()
+	status, opts := e.do(c, "POST", "/api/passkeys/options", map[string]any{"origin": site, "code": code})
+	if status != 200 {
+		return status, opts
+	}
+	return e.do(c, "POST", "/api/passkeys", map[string]any{"code": code, "name": name, "credential": k.Make(authtest.Read(opts["publicKey"]), site)})
+}
+
+func (e *env) signIn(c *http.Client, k *authtest.Passkey) (int, map[string]any) {
+	e.t.Helper()
+	status, opts := e.do(c, "POST", "/api/session/options", map[string]any{"origin": site})
+	if status != 200 {
+		return status, opts
+	}
+	return e.do(c, "POST", "/api/session", map[string]any{"credential": k.SignIn(authtest.Read(opts["publicKey"]), site)})
 }
 
 // testPage has the built page's head, as the server rewrites it.
@@ -187,6 +218,7 @@ func TestOwnerOnly(t *testing.T) {
 	e := setup(t)
 	for _, c := range []struct{ method, path string }{
 		{"POST", "/api/books"}, {"PATCH", "/api/settings"}, {"GET", "/api/readings"}, {"GET", "/api/lookup?id=9780679723424"}, {"GET", "/api/updates"}, {"DELETE", "/api/books/x"},
+		{"GET", "/api/passkeys"}, {"PATCH", "/api/passkeys/x"}, {"DELETE", "/api/passkeys/x"}, {"DELETE", "/api/session"},
 	} {
 		if code, _ := e.do(e.visitor, c.method, c.path, map[string]any{}); code != 401 {
 			t.Errorf("%s %s by a visitor: %d", c.method, c.path, code)
@@ -243,18 +275,167 @@ func TestEveryAnswerCarriesTheSafetyHeaders(t *testing.T) {
 	}
 }
 
-func TestSignInMistakes(t *testing.T) {
+// browser is a visitor's browser, which keeps cookies.
+func browser() *http.Client {
+	jar, _ := cookiejar.New(nil)
+	return &http.Client{Jar: jar}
+}
+
+func TestSigningInAndOut(t *testing.T) {
 	e := setup(t)
-	c := &http.Client{}
-	if code, _ := e.do(c, "POST", "/api/session", map[string]string{"user": "admin", "password": "wrong"}); code != 401 {
-		t.Fatalf("wrong password: %d", code)
+	c := browser()
+	if code, body := e.signIn(c, authtest.New()); code != 403 || !strings.Contains(body["error"].(string), "doesn’t know that passkey") {
+		t.Fatalf("a stranger's passkey: %d %v", code, body)
 	}
-	for range 5 {
-		e.do(c, "POST", "/api/session", map[string]string{"user": "admin", "password": "wrong"})
+	if code, body := e.do(c, "POST", "/api/session", map[string]any{"credential": map[string]any{}}); code != 403 {
+		t.Fatalf("an empty answer: %d %v", code, body)
 	}
-	code, body := e.do(c, "POST", "/api/session", map[string]string{"user": "admin", "password": "secret"})
-	if code != 429 || !strings.Contains(body["error"].(string), "Try again in") {
-		t.Fatalf("lockout: %d %v", code, body)
+	if code, body := e.do(c, "POST", "/api/session/options", map[string]any{"origin": "http://192.168.1.20:8080"}); code != 403 || !strings.Contains(body["error"].(string), "https") {
+		t.Fatalf("an address where passkeys don't work: %d %v", code, body)
+	}
+	if code, body := e.signIn(c, e.key); code != 204 {
+		t.Fatalf("sign in: %d %v", code, body)
+	}
+	if _, lib := e.do(c, "GET", "/api/library", nil); lib["owner"] != true {
+		t.Fatal("signed in, but not the owner")
+	}
+	if code, _ := e.do(c, "DELETE", "/api/session", nil); code != 204 {
+		t.Fatalf("sign out: %d", code)
+	}
+	if _, lib := e.do(c, "GET", "/api/library", nil); lib["owner"] != false {
+		t.Fatal("still the owner after signing out")
+	}
+	// The page learns whether a passkey was made at its address.
+	if _, o := e.do(e.visitor, "POST", "/api/session/options", map[string]any{"origin": site}); o["hasPasskey"] != true {
+		t.Fatalf("options at localhost: %v", o)
+	}
+	_, o := e.do(e.visitor, "POST", "/api/session/options", map[string]any{"origin": "https://books.example.com"})
+	if o["hasPasskey"] != false || strings.Contains(fmt.Sprint(o), "allowCredentials") {
+		t.Fatalf("options elsewhere: %v", o)
+	}
+}
+
+func TestVisitorsMakeNoPasskeys(t *testing.T) {
+	e := setup(t)
+	k := authtest.New()
+	for _, code := range []string{"", "0000-0000-0000-0000"} {
+		if status, body := e.makePasskey(e.visitor, k, "Mine", code); status != 401 && status != 403 || body["publicKey"] != nil {
+			t.Fatalf("asking with code %q: %d %v", code, status, body)
+		}
+		if status, body := e.do(e.visitor, "POST", "/api/passkeys", map[string]any{"code": code, "credential": k.Make(authtest.Options{}, site)}); status != 401 && status != 403 {
+			t.Fatalf("sending one with code %q: %d %v", code, status, body)
+		}
+	}
+	if n := len(e.st.Snapshot().Passkeys); n != 1 {
+		t.Fatalf("%d passkeys", n)
+	}
+}
+
+// age makes the owner's sessions as old as d, as if they signed in then.
+func (e *env) age(d time.Duration) {
+	e.t.Helper()
+	snap := e.st.Snapshot()
+	for h, ss := range snap.Sessions {
+		p, _ := snap.Passkey(ss.PasskeyID)
+		then := time.Now().Add(-d)
+		ss.CreatedAt, ss.LastSeen = then, then
+		if err := e.st.SignIn(e.t.Context(), p, ss, h); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+}
+
+func TestPasskeysAreTheOwnersToChange(t *testing.T) {
+	e := setup(t)
+	laptop := authtest.New()
+	e.age(time.Hour + time.Minute)
+	// A browser left signed in can use Bookshelf, but not add a way in or take one away.
+	first := e.st.Snapshot().Passkeys[0].ID
+	if code, body := e.makePasskey(e.owner, laptop, "Laptop", ""); code != 403 || body["confirm"] != true {
+		t.Fatalf("adding without using a passkey: %d %v", code, body)
+	}
+	if code, body := e.do(e.owner, "DELETE", "/api/passkeys/"+first, nil); code != 403 || body["confirm"] != true {
+		t.Fatalf("removing without using a passkey: %d %v", code, body)
+	}
+	if code, _ := e.signIn(e.owner, e.key); code != 204 {
+		t.Fatal("could not confirm")
+	}
+	if code, body := e.do(e.owner, "DELETE", "/api/passkeys/"+first, nil); code != 422 || !strings.Contains(body["error"].(string), "only passkey") {
+		t.Fatalf("removing the only one: %d %v", code, body)
+	}
+	if code, body := e.makePasskey(e.owner, laptop, "  Work   laptop ", ""); code != 201 {
+		t.Fatalf("adding: %d %v", code, body)
+	}
+	if code, body := e.makePasskey(e.owner, laptop, "Again", ""); code != 403 {
+		t.Fatalf("the same passkey twice: %d %v", code, body)
+	}
+
+	other := browser()
+	if code, _ := e.signIn(other, laptop); code != 204 {
+		t.Fatal("the new passkey doesn't sign in")
+	}
+	_, list := e.list(e.owner, "/api/passkeys")
+	if len(list) != 2 || list[1]["name"] != "Work laptop" || list[1]["site"] != "localhost" || list[0]["current"] != true || list[1]["current"] != false {
+		t.Fatalf("the list: %v", list)
+	}
+	second := list[1]["id"].(string)
+	if code, _ := e.do(e.owner, "PATCH", "/api/passkeys/"+second, map[string]any{"name": "Old laptop"}); code != 204 || e.st.Snapshot().Passkeys[1].Name != "Old laptop" {
+		t.Fatalf("rename: %d", code)
+	}
+	if code, _ := e.do(e.owner, "DELETE", "/api/passkeys/"+second, nil); code != 204 {
+		t.Fatalf("remove: %d", code)
+	}
+	if _, lib := e.do(other, "GET", "/api/library", nil); lib["owner"] != false {
+		t.Fatal("a device stays signed in after its passkey was removed")
+	}
+	if code, _ := e.signIn(other, laptop); code != 403 {
+		t.Fatalf("a removed passkey signs in: %d", code)
+	}
+}
+
+// Losing every passkey: a setup code makes a new one, and signs in with it.
+func TestStartingOverWithASetupCode(t *testing.T) {
+	e := setup(t)
+	c, k := browser(), authtest.New()
+	code := e.setupCode()
+	if status, body := e.makePasskey(c, k, "", code); status != 201 {
+		t.Fatalf("with a setup code: %d %v", status, body)
+	}
+	if _, lib := e.do(c, "GET", "/api/library", nil); lib["owner"] != true {
+		t.Fatal("making a passkey didn't sign in")
+	}
+	if status, _ := e.makePasskey(browser(), authtest.New(), "", code); status != 403 {
+		t.Fatalf("the code twice: %d", status)
+	}
+}
+
+// The browser drops a session's cookie a week after it was last sent, so use
+// sends it again; never with a cover, which a cache may keep for everyone.
+func TestUseKeepsTheOwnerSignedIn(t *testing.T) {
+	e := setup(t)
+	id := e.addBook("Blue", "", false)
+	_, b := e.do(e.owner, "PUT", "/api/books/"+id+"/cover", png1(t))
+	sent := func(path string) bool {
+		t.Helper()
+		res, err := e.owner.Get(e.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Fatalf("%s: %d", path, res.StatusCode)
+		}
+		return len(res.Cookies()) > 0
+	}
+	if sent("/api/library") {
+		t.Fatal("sent again at once")
+	}
+	e.age(2 * time.Hour)
+	if sent(b["cover"].(map[string]any)["url"].(string)) || sent("/") {
+		t.Fatal("a session's cookie was sent with something a cache may keep")
+	}
+	if !sent("/api/library") {
+		t.Fatal("the cookie wasn't sent again")
 	}
 }
 

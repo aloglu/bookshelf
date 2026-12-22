@@ -37,15 +37,38 @@ Chrome, tap the **⋮** menu, then **Add to Home screen** (or **Install app**).
 
 ## Signing in
 
-Click the **Sign in** icon at the top right (or open `/signin`). On the sign-in
-page, use the user name (`admin`, unless `BOOKSHELF_ADMIN_USER` says otherwise) and your password:
-`BOOKSHELF_ADMIN_PASSWORD`, or the one set with `bookshelf set-password`. You stay signed in for a week on that
-device, and each week you use it extends that. The **Sign out** icon signs you
-out. After five wrong passwords from one place, signing in from there waits 15
-minutes.
+You sign in with a **passkey**: your fingerprint, face or device PIN, or your
+password manager. There is no user name and no password, so there is nothing to
+guess or steal. Browsers allow passkeys only at an `https://` address, or at
+`localhost` on the computer Bookshelf runs on; at any other address, such as
+`http://192.168.1.20:8080`, the shelf can only be browsed. See
+[Putting your shelf online](remote-access.md) for getting an `https://` address.
 
-To change the password, change `BOOKSHELF_ADMIN_PASSWORD` where Bookshelf runs
-(or run `bookshelf set-password` again) and restart it.
+**The first time**, make your passkey with a setup code:
+
+1. Where Bookshelf runs, run `bookshelf setup-code` (in Docker,
+   `docker exec bookshelf bookshelf setup-code`). It gives you a code that works
+   once, for 15 minutes.
+2. Open Bookshelf at the address you'll keep using: a passkey works only at the
+   address it was made at.
+3. Click the **Sign in** icon at the top right (or open `/signin`), type the
+   code, click **Make a passkey** and follow what your browser asks.
+
+**After that**, click **Sign in**, then **Sign in with a passkey**. You stay
+signed in on that device until you haven't used Bookshelf there for a week. The
+**Sign out** icon signs you out.
+
+**More passkeys.** Many passkeys follow you to your other devices by themselves,
+through iCloud Keychain, Google Password Manager or a password manager such as
+1Password. For a device they don't reach, or as a spare, sign in and choose
+**Settings → About → Passkeys → Add a passkey**. There you can also name your
+passkeys and remove one, which signs out every device that signed in with it.
+Bookshelf asks for your passkey again before adding or removing one, unless you
+used it in the last few minutes. The last passkey can't be removed.
+
+**If you lose your passkeys**, or your address changes, make a new one with a
+setup code: on the sign-in page, choose **Use a setup code**. Then remove the
+lost ones in Settings.
 
 ## Adding books
 
@@ -201,5 +224,5 @@ to the shelf. Every change shows at once and saves itself.
   bookmarks are left out. Importing the same file again adds only what's new.
   Kindles set to English are read for now.
 - **About:** who made Bookshelf and where its code is, the version you're
-  running and whether a newer one is out (see [Updating](updating.md)), who is
-  signed in, and **Sign out**.
+  running and whether a newer one is out (see [Updating](updating.md)), your
+  passkeys (see [Signing in](#signing-in)), and **Sign out**.

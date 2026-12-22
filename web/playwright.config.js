@@ -1,4 +1,10 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
+
+// The run's own folder, for its library and the program; its server removes it (tests/browser/server.mjs).
+process.env.BOOKSHELF_TEST_DIR ||= mkdtempSync(join(tmpdir(), "bookshelf-browser-"));
 
 export default defineConfig({
   testDir: "./tests/browser",
@@ -8,7 +14,7 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   reporter: "list",
   use: {
-    baseURL: "http://127.0.0.1:18323",
+    baseURL: "http://localhost:18323",
     viewport: { width: 1280, height: 900 },
     trace: "retain-on-failure",
     screenshot: "only-on-failure",

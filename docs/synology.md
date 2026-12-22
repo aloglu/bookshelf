@@ -29,8 +29,8 @@ to find your user's numbers:
 
 1. Open **Container Manager → Project → Create**.
 2. **Project name:** `bookshelf`. **Path:** the `docker/bookshelf` folder.
-3. **Source:** *Create docker-compose.yml*, and paste this, with your own
-   password and the numbers from step 3:
+3. **Source:** *Create docker-compose.yml*, and paste this, with the numbers
+   from step 3:
 
    ```yaml
    services:
@@ -41,8 +41,6 @@ to find your user's numbers:
        ports:
          - "8080:8080"
        environment:
-         BOOKSHELF_ADMIN_USER: admin
-         BOOKSHELF_ADMIN_PASSWORD: "choose-a-long-password-of-your-own"
          PUID: 1026
          PGID: 100
        volumes:
@@ -59,11 +57,32 @@ example `"8090:8080"`.
 
 Open `http://YOUR-NAS:8080` in your browser (your NAS's address, for example
 `http://192.168.1.10:8080`, or the name you use for it). You'll see an empty
-shelf. Click the **Sign in** icon at the top right and sign in with `admin`
-and the password from the project.
+shelf.
 
 Synology's firewall, if you turned it on, must allow port 8080 from your home
 network (**Control Panel → Security → Firewall**).
+
+## Step 6: Make your passkey
+
+You sign in to Bookshelf with a passkey: your fingerprint, face or device PIN,
+or your password manager. There is no password. Browsers allow passkeys only at
+a secure address, so at `http://YOUR-NAS:8080` the shelf can be browsed but not
+signed in to.
+
+1. Give Bookshelf an `https://` address: see
+   [Putting your shelf online](remote-access.md). Use this address from now on,
+   at home too.
+2. Ask Bookshelf for a setup code, over SSH (see step 3 for turning SSH on):
+
+   ```bash
+   sudo docker exec bookshelf bookshelf setup-code
+   ```
+
+3. Open the `https://` address, click the **Sign in** icon at the top right,
+   type the code, click **Make a passkey** and follow what your browser asks.
+
+You're now signed in. The code works once, for 15 minutes; if it runs out, ask
+for another.
 
 ## Updating
 
@@ -84,4 +103,4 @@ DSM versions.) See [Updating](updating.md).
 - [Using Bookshelf](using-bookshelf.md): adding books, from your phone too.
 - [Backups](backups.md): Hyper Backup can include the `docker/bookshelf`
   folder as well.
-- [Putting your shelf online](remote-access.md): a web address for visitors.
+- [Troubleshooting](troubleshooting.md): when something doesn't work.

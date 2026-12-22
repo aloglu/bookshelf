@@ -1,11 +1,10 @@
 import { test, expect } from "@playwright/test";
 import { fileURLToPath } from "node:url";
-const origin = "http://127.0.0.1:18323";
+import { origin, signIn } from "./owner.mjs";
 const headers = { Origin: origin };
 
 test.beforeEach(async ({ page }) => {
-  const login = await page.request.post("/api/session", { headers, data: { user: "admin", password: "review-browser-only" } });
-  expect(login.ok()).toBeTruthy();
+  await signIn(page);
   await page.request.patch("/api/settings", { headers, data: { checkUpdates: false, backupSchedule: "never", sort: "author", sortDesc: false } });
   const library = await (await page.request.get("/api/library")).json();
   if (library.books.length < 300) {

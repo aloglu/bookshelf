@@ -23,12 +23,13 @@ With Docker:
 mkdir bookshelf && cd bookshelf
 curl -fsSLO https://raw.githubusercontent.com/aloglu/bookshelf/main/docker-compose.example.yml
 mv docker-compose.example.yml compose.yml
-echo "BOOKSHELF_ADMIN_PASSWORD=choose-a-long-password" > .env
 docker compose up -d
+docker compose exec bookshelf bookshelf setup-code
 ```
 
-Open **http://localhost:8080**, click **Sign in** and sign in as `admin` with
-your password. Then add a book with the **+** button.
+Open **http://localhost:8080**, click **Sign in** and type the code the last
+command gave you. Your device then makes a passkey, which signs you in from now
+on; there is no password. Then add a book with the **+** button.
 
 Step-by-step guides for every kind of setup, including running it without
 Docker, are in **[docs](docs/README.md)**.

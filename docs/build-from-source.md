@@ -41,8 +41,11 @@ macOS and Windows, each for amd64 and arm64.
 ## Run it while working on it
 
 ```bash
-BOOKSHELF_ADMIN_PASSWORD=dev go run ./cmd/bookshelf --data-dir /tmp/bookshelf-dev
+go run ./cmd/bookshelf --data-dir /tmp/bookshelf-dev
 ```
+
+To sign in, make a passkey at `http://localhost:8080` with the code from
+`go run ./cmd/bookshelf setup-code --data-dir /tmp/bookshelf-dev`.
 
 For work on the web interface, leave that running and, in another terminal:
 
@@ -51,7 +54,7 @@ cd web
 npm run dev
 ```
 
-Open the address Vite prints. Changes to the web interface show at once; the
+Open the address Vite prints (at `localhost`, where the same passkey works). Changes to the web interface show at once; the
 API and covers are passed through to the program on port 8080
 (`BOOKSHELF_DEV_SERVER` points elsewhere).
 
@@ -86,7 +89,7 @@ docker build -t bookshelf:local .
 docker/smoke-test.sh bookshelf:local
 ```
 
-The smoke test starts the image, signs in, adds a book with a cover, makes a
+The smoke test starts the image, makes a passkey, adds a book with a cover, makes a
 backup, restarts it and checks that everything is kept and that the data
 belongs to `PUID:PGID`. It leaves nothing behind.
 

@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -16,7 +15,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 	_ "time/tzdata" // the time zones, carried in the program: a Windows computer has none for it to read
@@ -27,7 +25,6 @@ import (
 	"github.com/aloglu/bookshelf/internal/server"
 	"github.com/aloglu/bookshelf/internal/store"
 	"github.com/aloglu/bookshelf/internal/updates"
-	"golang.org/x/term"
 )
 
 // version is set when releases are built (-ldflags "-X main.version=2.0.0").
@@ -44,8 +41,8 @@ func run(args []string) error {
 	if len(args) > 0 && args[0] == "health" {
 		return health()
 	}
-	setPassword := len(args) > 0 && args[0] == "set-password"
-	if setPassword {
+	wantCode := len(args) > 0 && args[0] == "setup-code"
+	if wantCode {
 		args = args[1:]
 	}
 	flags := flag.NewFlagSet("bookshelf", flag.ContinueOnError)
@@ -59,19 +56,15 @@ func run(args []string) error {
 Usage: bookshelf [options]
 
 Settings come from these environment variables (or the options below):
-  BOOKSHELF_ADMIN_PASSWORD  the password to sign in with (or set one once with
-                            bookshelf set-password)
-  BOOKSHELF_ADMIN_USER      the user name (default: admin)
   BOOKSHELF_DATA_DIR        where the library is kept
   PORT                      the port (default: 8080)
-  BOOKSHELF_TRUSTED_PROXIES reverse proxies to believe about visitors' addresses,
-                            for example "172.17.0.0/16"
   BOOKSHELF_GOOGLE_API_KEY  an optional Google Books key for ISBN lookups
   PUID, PGID                in Docker, the user and group to run as (default 1000)
 
 Commands:
-  bookshelf set-password    choose the password once; it is kept, hashed, in
-                            the data folder (BOOKSHELF_ADMIN_PASSWORD wins if set)
+  bookshelf setup-code      make a code to set up a passkey with: the first one,
+                            or a new one when all are lost (it works once, for
+                            15 minutes, while Bookshelf runs)
   bookshelf health          check that Bookshelf answers (for health checks)
 
 Options:
@@ -89,17 +82,11 @@ Options:
 		return nil
 	}
 
-	if setPassword {
-		return choosePassword(*dataDir)
+	if wantCode {
+		return setupCode(*dataDir)
 	}
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	// Refuse before touching anything: no data folder is created without a password.
-	password, err := signInPassword(*dataDir)
-	if err != nil {
-		return err
-	}
-
 	if err := dropPrivileges(*dataDir); err != nil {
 		return err
 	}
@@ -112,13 +99,9 @@ Options:
 	}
 	defer st.Close()
 
-	a, err := auth.New(st, os.Getenv("BOOKSHELF_ADMIN_USER"), password, os.Getenv("BOOKSHELF_TRUSTED_PROXIES"))
-	if err != nil {
-		return err
-	}
 	backups := backup.New(*dataDir, st, version, log)
 	checker := updates.New(version, func() bool { return st.Snapshot().Settings.CheckUpdates }, log)
-	srv := &server.Server{Store: st, Auth: a, Lookup: lookup.New(os.Getenv("BOOKSHELF_GOOGLE_API_KEY"), version), Backups: backups,
+	srv := &server.Server{Store: st, Auth: auth.New(st, *dataDir), Lookup: lookup.New(os.Getenv("BOOKSHELF_GOOGLE_API_KEY"), version), Backups: backups,
 		Updates: checker, DataDir: *dataDir, Version: version, Web: webFS(), Log: log}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -140,7 +123,10 @@ Options:
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w (is another program using port %d?)", httpServer.Addr, err, *port)
 	}
-	log.Info("Bookshelf is running", "version", version, "address", "http://"+displayHost(*host)+":"+strconv.Itoa(*port), "data", *dataDir, "user", a.User())
+	log.Info("Bookshelf is running", "version", version, "address", "http://"+displayHost(*host)+":"+strconv.Itoa(*port), "data", *dataDir)
+	if len(st.Snapshot().Passkeys) == 0 {
+		log.Info("nobody can sign in yet: run `bookshelf setup-code` for a code to make your passkey with (in Docker: docker exec bookshelf bookshelf setup-code)")
+	}
 
 	errs := make(chan error, 1)
 	go func() { errs <- httpServer.Serve(listener) }()
@@ -155,61 +141,24 @@ Options:
 	return httpServer.Shutdown(shutdown)
 }
 
-// health checks that a Bookshelf on this machine answers (the Docker
-// image's health check), using the same port setting as the server.
-// signInPassword is BOOKSHELF_ADMIN_PASSWORD if it is set, otherwise the one
-// set with set-password.
-func signInPassword(dataDir string) (auth.Password, error) {
-	if pw := os.Getenv("BOOKSHELF_ADMIN_PASSWORD"); pw != "" {
-		return auth.Plain(pw), nil
-	}
-	pw, err := auth.LoadPassword(dataDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, errors.New("set BOOKSHELF_ADMIN_PASSWORD to the password you want to sign in with, or run bookshelf set-password once")
-	}
-	return pw, err
-}
-
-// choosePassword asks for a password twice (without showing it) and keeps it,
-// hashed, in the data folder. From a pipe it reads one line instead.
-func choosePassword(dataDir string) error {
-	read := func(prompt string) (string, error) {
-		if !term.IsTerminal(int(os.Stdin.Fd())) {
-			line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-			if err != nil && line == "" {
-				return "", errors.New("no password given")
-			}
-			return strings.TrimRight(line, "\r\n"), nil
-		}
-		fmt.Fprint(os.Stderr, prompt)
-		raw, err := term.ReadPassword(int(os.Stdin.Fd()))
-		fmt.Fprintln(os.Stderr)
-		return string(raw), err
-	}
-	first, err := read(fmt.Sprintf("New password (at least %d characters, not shown as you type): ", auth.MinPassword))
+// setupCode makes a code that lets its owner make a passkey, for the first
+// time or when every passkey is lost, and leaves it for the running server.
+func setupCode(dataDir string) error {
+	code, err := auth.NewCode(dataDir)
 	if err != nil {
 		return err
 	}
-	if term.IsTerminal(int(os.Stdin.Fd())) {
-		again, err := read("Type it again: ")
-		if err != nil {
-			return err
-		}
-		if again != first {
-			return errors.New("the two passwords don’t match; nothing was changed")
-		}
-	}
-	if err := auth.SavePassword(dataDir, first); err != nil {
+	if err := matchOwner(filepath.Join(dataDir, auth.CodeFile), dataDir); err != nil {
 		return err
 	}
-	fmt.Printf("The password is set (kept, hashed, in %s). Sign in as %s.\n", dataDir, env("BOOKSHELF_ADMIN_USER", "admin"))
-	if os.Getenv("BOOKSHELF_ADMIN_PASSWORD") != "" {
-		fmt.Println("BOOKSHELF_ADMIN_PASSWORD is set too, and wins while it is.")
-	}
-	fmt.Println("If Bookshelf is running, restart it to use the new password.")
+	fmt.Printf("Setup code: %s\n\n", code)
+	fmt.Printf("It works once, in the next %d minutes, for the library in %s.\n", int(auth.CodeAge.Minutes()), dataDir)
+	fmt.Println("Open Bookshelf at its https address, or at localhost, choose Sign in, and type it there.")
 	return nil
 }
 
+// health checks that a Bookshelf on this machine answers (the Docker
+// image's health check), using the same port setting as the server.
 func health() error {
 	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Get("http://127.0.0.1:" + strconv.Itoa(envInt("PORT", 8080)) + "/healthz")

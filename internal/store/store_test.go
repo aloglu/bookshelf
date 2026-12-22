@@ -613,3 +613,87 @@ func TestPlainText(t *testing.T) {
 		}
 	}
 }
+
+// A library from 2.x (schema 3) signed its owner in with a password. Its books
+// stay, its sessions end, and it is given an owner's id to make passkeys with.
+func TestOpeningASchema3Library(t *testing.T) {
+	ids := map[string]bool{}
+	for range 2 {
+		dir := t.TempDir()
+		db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, DatabaseName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, q := range []string{schemaV1, schemaV2, schemaV3, "PRAGMA user_version = 3",
+			`INSERT INTO books (id, title, slug, added_at, updated_at) VALUES ('b1', 'Stoner', 'stoner', '2024-01-01T00:00:00.000000000Z', '2024-01-01T00:00:00.000000000Z')`,
+			`INSERT INTO sessions (token_hash, created_at, expires_at, last_seen) VALUES ('h', '2024-01-01T00:00:00.000000000Z', '2999-01-01T00:00:00.000000000Z', '2024-01-01T00:00:00.000000000Z')`,
+		} {
+			if _, err := db.Exec(q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		db.Close()
+		s, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap := s.Snapshot()
+		if len(snap.Books) != 1 || len(snap.Sessions) != 0 || len(snap.Passkeys) != 0 || len(snap.Owner) != 32 {
+			t.Fatalf("books %d, sessions %d, passkeys %d, owner's id %x", len(snap.Books), len(snap.Sessions), len(snap.Passkeys), snap.Owner)
+		}
+		ids[string(snap.Owner)] = true
+		s.Close()
+		if s, err = Open(dir); err != nil {
+			t.Fatal(err)
+		}
+		if !ids[string(s.Snapshot().Owner)] {
+			t.Fatal("the owner's id changed when the library was opened again")
+		}
+		s.Close()
+	}
+	if len(ids) != 2 {
+		t.Fatal("two libraries have the same owner's id")
+	}
+}
+
+func TestPasskeysAndTheirSessions(t *testing.T) {
+	s, _ := open(t)
+	now := time.Now()
+	for _, id := range []string{"phone", "laptop"} {
+		if err := s.AddPasskey(ctx, Passkey{ID: id, Site: "localhost", Name: id, Credential: []byte("{}"), CreatedAt: now, UsedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SignIn(ctx, Passkey{ID: id, Credential: []byte(`{"n":1}`), UsedAt: now.Add(time.Minute)},
+			Session{TokenHash: id + "-1", CreatedAt: now, ExpiresAt: now.Add(SessionAge), LastSeen: now}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A restore replaces the library, never who can sign in to it.
+	owner := s.Snapshot().Owner
+	if err := s.Replace(ctx, Library{Settings: DefaultSettings()}); err != nil {
+		t.Fatal(err)
+	}
+	snap := s.Snapshot()
+	if len(snap.Passkeys) != 2 || len(snap.Sessions) != 2 || string(snap.Owner) != string(owner) {
+		t.Fatal("a restore changed the passkeys, the sessions or the owner")
+	}
+	if p, _ := snap.Passkey("phone"); string(p.Credential) != `{"n":1}` || !p.UsedAt.Equal(now.Add(time.Minute)) {
+		t.Fatalf("using a passkey wasn't recorded: %+v", p)
+	}
+	if err := s.RemovePasskey(ctx, "phone"); err != nil {
+		t.Fatal(err)
+	}
+	if ss := s.Snapshot().Sessions; len(ss) != 1 || ss["laptop-1"].PasskeyID != "laptop" {
+		t.Fatalf("sessions after removing a passkey: %+v", ss)
+	}
+	if err := s.SignIn(ctx, Passkey{ID: "phone"}, Session{TokenHash: "x"}, ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("signing in with a removed passkey: %v", err)
+	}
+	var inv *InvalidError
+	if err := s.RemovePasskey(ctx, "laptop"); !errors.As(err, &inv) {
+		t.Fatalf("removing the only passkey: %v", err)
+	}
+	if err := s.RenamePasskey(ctx, "laptop", strings.Repeat("x", 61)); !errors.As(err, &inv) {
+		t.Fatalf("a long name: %v", err)
+	}
+}

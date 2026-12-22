@@ -4,9 +4,11 @@ Your whole library lives in Bookshelf's **data folder**: the books, their
 covers, your readings and notes, the settings, and the backups themselves.
 Bookshelf makes backups by itself, and you can make one whenever you like.
 
-A backup is a single `.bookshelf` file (a zip) with the library and every
-cover. It works on any Bookshelf 2 setup: Docker, Unraid, Synology or the plain
-program.
+A backup is a single `.bookshelf` file (a zip) with the library, every cover
+and your library's own icon. It works on any Bookshelf setup of the same version
+or newer: Docker, Unraid, Synology or the plain program. Your passkeys are not
+in it: restoring a backup leaves them as they are, and a new setup needs its own
+(see [Signing in](using-bookshelf.md#signing-in)).
 
 ## Automatic backups
 
@@ -74,17 +76,18 @@ books were added and how many were already there. Files can be up to 2 GB.
 ## Moving to another computer or server
 
 1. On the old setup: **Back up now**, then **Download** that backup.
-2. Set Bookshelf up on the new one (see the [guides](README.md)).
+2. Set Bookshelf up on the new one, with a passkey (see the
+   [guides](README.md)).
 3. On the new one: **Restore from a file** with that backup.
 
 ## What is in the data folder
 
 | Item | What it is |
 | --- | --- |
-| `bookshelf.db` (and `bookshelf.db-wal`) | Your library and settings |
+| `bookshelf.db` (and `bookshelf.db-wal`) | Your library, settings and passkeys |
 | `covers/` | Every cover, and a smaller copy of each for the shelf |
 | `backups/` | The backups |
-| `password` | Only if you used `bookshelf set-password`: your password, as a one-way hash |
+| `setup-code` | Only after `bookshelf setup-code`, until the code is used: the code, as a one-way hash |
 
 Where the data folder is:
 

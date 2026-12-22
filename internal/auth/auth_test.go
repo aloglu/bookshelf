@@ -8,158 +8,275 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
+	"github.com/aloglu/bookshelf/internal/auth/authtest"
 	"github.com/aloglu/bookshelf/internal/store"
 )
 
-func setup(t *testing.T, proxies string) (*Auth, *time.Time) {
+const home = "https://books.example.com"
+
+var ctx = context.Background()
+
+func setup(t *testing.T) (*Auth, *time.Time) {
 	t.Helper()
-	st, err := store.Open(t.TempDir())
+	dir := t.TempDir()
+	st, err := store.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	a, err := New(st, "", Plain("secret"), proxies)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Date(2026, 10, 12, 12, 0, 0, 0, time.UTC)
+	a := New(st, dir)
+	now := time.Now()
 	a.now = func() time.Time { return now }
-	a.sleep = func(time.Duration) {}
 	return a, &now
 }
 
-func TestNeedsAPassword(t *testing.T) {
-	st, _ := store.Open(t.TempDir())
-	defer st.Close()
-	if _, err := New(st, "admin", nil, ""); err == nil {
-		t.Fatal("started without a password")
-	}
-}
-
-func TestSignInAndSession(t *testing.T) {
-	a, _ := setup(t, "")
-	ctx := context.Background()
-	if _, err := a.SignIn(ctx, "1.2.3.4", "admin", "nope", ""); !errors.Is(err, ErrWrong) {
-		t.Fatalf("wrong password: %v", err)
-	}
-	if _, err := a.SignIn(ctx, "1.2.3.4", "root", "secret", ""); !errors.Is(err, ErrWrong) {
-		t.Fatalf("wrong user: %v", err)
-	}
-	token, err := a.SignIn(ctx, "1.2.3.4", "admin", "secret", "Firefox")
+func options(t *testing.T, ask func(string) (any, error), origin string) authtest.Options {
+	t.Helper()
+	o, err := ask(origin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := httptest.NewRequest("GET", "/", nil)
-	r.AddCookie(&http.Cookie{Name: CookieName, Value: token})
-	h, ok := a.Session(r)
-	if !ok {
-		t.Fatal("a fresh session was refused")
-	}
-	if err := a.SignOut(ctx, h); err != nil {
+	return authtest.Read(o)
+}
+
+// made is a passkey the library knows, made at origin.
+func made(t *testing.T, a *Auth, origin string) (*authtest.Passkey, store.Passkey) {
+	t.Helper()
+	k := authtest.New()
+	p, err := a.Create(ctx, k.Make(options(t, a.CreationOptions, origin), origin), "Phone", "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := a.Session(r); ok {
+	return k, p
+}
+
+func request(c *http.Cookie) *http.Request {
+	r := httptest.NewRequest("GET", "/", nil)
+	if c != nil {
+		r.AddCookie(c)
+	}
+	return r
+}
+
+func (a *Auth) try(t *testing.T, k *authtest.Passkey, origin string) (*http.Cookie, error) {
+	t.Helper()
+	return a.SignIn(ctx, k.SignIn(options(t, a.SignInOptions, origin), origin), request(nil))
+}
+
+func TestOnlyAddressesWherePasskeysWork(t *testing.T) {
+	for origin, want := range map[string]string{
+		"https://books.example.com": "books.example.com", "https://Books.example.com:8443": "books.example.com",
+		"http://localhost:8080": "localhost", "https://localhost": "localhost",
+		"http://books.example.com": "", "http://192.168.1.20:8080": "", "https://192.168.1.20": "", "https://[::1]": "", "http://127.0.0.1:8080": "",
+		"https://books.example.com/path": "", "https://me@books.example.com": "", "null": "", "": "", "http://localhost.example.com": "",
+	} {
+		if got, _ := site(origin); got != want {
+			t.Errorf("site(%q) = %q, want %q", origin, got, want)
+		}
+	}
+}
+
+func TestSigningIn(t *testing.T) {
+	a, _ := setup(t)
+	k, p := made(t, a, home)
+	if p.Site != "books.example.com" || !a.HasPasskey(home) || a.HasPasskey("http://localhost:8080") {
+		t.Fatalf("made: %+v", p)
+	}
+	c, err := a.try(t, k, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("the cookie isn't kept close: %+v", c)
+	}
+	ss, ok := a.Session(request(c))
+	if !ok || ss.PasskeyID != p.ID {
+		t.Fatal("a fresh session was refused")
+	}
+	// Signing in again on the same device takes the old session's place.
+	again, err := a.SignIn(ctx, k.SignIn(options(t, a.SignInOptions, home), home), request(c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := a.Session(request(c)); ok || len(a.store.Snapshot().Sessions) != 1 {
+		t.Fatal("the session before is still there")
+	}
+	ss, _ = a.Session(request(again))
+	if err := a.SignOut(ctx, ss); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := a.Session(request(again)); ok {
 		t.Fatal("a signed-out session still works")
 	}
 }
 
-func TestLockoutIsPerAddressAndExpires(t *testing.T) {
-	a, now := setup(t, "")
-	ctx := context.Background()
-	for range failuresAllowed {
-		a.SignIn(ctx, "6.6.6.6", "admin", "guess", "")
+func TestWhatIsRefused(t *testing.T) {
+	a, now := setup(t)
+	k, _ := made(t, a, home)
+	refused := func(what string, want error, answer []byte) {
+		t.Helper()
+		if _, err := a.SignIn(ctx, answer, request(nil)); !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", what, err, want)
+		}
 	}
-	var locked *LockedError
-	if _, err := a.SignIn(ctx, "6.6.6.6", "admin", "secret", ""); !errors.As(err, &locked) {
-		t.Fatalf("not locked after %d wrong passwords: %v", failuresAllowed, err)
-	}
-	// Someone else is not locked out.
-	if _, err := a.SignIn(ctx, "1.2.3.4", "admin", "secret", ""); err != nil {
-		t.Fatalf("the owner was locked out by another address: %v", err)
-	}
-	*now = now.Add(failureWindow + time.Second)
-	if _, err := a.SignIn(ctx, "6.6.6.6", "admin", "secret", ""); err != nil {
-		t.Fatalf("still locked after the window: %v", err)
-	}
-	if len(a.failures) != 0 {
-		t.Fatal("old failures were not pruned")
-	}
-}
+	o := options(t, a.SignInOptions, home)
+	refused("a passkey nobody made here", ErrUnknown, authtest.New().SignIn(o, home))
+	refused("not JSON", ErrRefused, []byte("hello"))
+	refused("nothing", ErrRefused, nil)
 
-func TestClientBehindATrustedProxy(t *testing.T) {
-	a, _ := setup(t, "172.17.0.0/16")
-	r := httptest.NewRequest("GET", "/", nil)
-	r.RemoteAddr = "172.17.0.5:4000"
-	r.Header.Set("X-Forwarded-For", "203.0.113.9, 172.17.0.9")
-	if got := a.Client(r); got != "203.0.113.9" {
-		t.Fatalf("client behind proxy = %s", got)
-	}
-	// An untrusted sender can't pick its own address.
-	r.RemoteAddr = "198.51.100.7:4000"
-	if got := a.Client(r); got != "198.51.100.7" {
-		t.Fatalf("spoofed client = %s", got)
-	}
-}
+	stranger := authtest.New()
+	stranger.ID, stranger.Owner = k.ID, k.Owner
+	refused("the right name with the wrong key", ErrRefused, stranger.SignIn(o, home))
 
-func TestAttemptsAtOnceAreCountedToo(t *testing.T) {
-	a, now := setup(t, "")
-	// Many wrong passwords from elsewhere switch on the global slow-down, so
-	// each attempt pauses before its password is checked: the moment in
-	// which attempts sent together could all get past an uncounted check.
-	for range globalSlowAfter {
-		a.recent = append(a.recent, *now)
-	}
-	a.sleep = func(time.Duration) { time.Sleep(20 * time.Millisecond) }
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	tried := 0
-	for range 50 {
-		wg.Go(func() {
-			_, err := a.SignIn(context.Background(), "203.0.113.9", "admin", "wrong", "")
-			if errors.Is(err, ErrWrong) {
-				mu.Lock()
-				tried++
-				mu.Unlock()
-			}
-		})
-	}
-	wg.Wait()
-	if tried != failuresAllowed {
-		t.Fatalf("%d passwords were tried at once, want %d", tried, failuresAllowed)
-	}
-}
+	k.Unasked = true
+	refused("a passkey that didn't check who it was", ErrRefused, k.SignIn(o, home))
+	k.Unasked = false
 
-func TestASetPasswordIsKeptHashed(t *testing.T) {
-	dir := t.TempDir()
-	if _, err := LoadPassword(dir); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("no password yet: %v", err)
-	}
-	if err := SavePassword(dir, "short"); err == nil {
-		t.Fatal("a 5-character password was taken")
-	}
-	if err := SavePassword(dir, "a long password"); err != nil {
+	refused("an answer from another site", ErrUnknown, k.SignIn(o, "https://books.example.net"))
+	refused("an answer from a name beneath this one", ErrUnknown, k.SignIn(o, "https://evil.books.example.com"))
+	refused("an answer over plain http", ErrAddress, k.SignIn(o, "http://books.example.com"))
+	refused("a challenge asked for at another port", ErrRefused, k.SignIn(o, home+":8443"))
+	refused("a challenge for making a passkey", ErrRefused, k.SignIn(options(t, a.CreationOptions, home), home))
+	other, _ := setup(t)
+	refused("another server's challenge", ErrRefused, k.SignIn(options(t, other.SignInOptions, home), home))
+
+	good := k.SignIn(o, home) // none of the above spent the challenge
+	if _, err := a.SignIn(ctx, good, request(nil)); err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := os.ReadFile(filepath.Join(dir, PasswordFile))
-	if strings.Contains(string(raw), "a long password") || !strings.HasPrefix(string(raw), "pbkdf2-sha256$") {
-		t.Fatalf("the file holds %q", raw)
+	refused("the same answer twice", ErrRefused, good)
+	if len(a.used) != 2 { // the one the passkey was made with, and this one
+		t.Errorf("%d challenges are remembered, want only the owner's two", len(a.used))
 	}
-	if info, _ := os.Stat(filepath.Join(dir, PasswordFile)); info.Mode().Perm() != 0o600 {
-		t.Fatalf("the file is %v", info.Mode().Perm())
+
+	late := k.SignIn(options(t, a.SignInOptions, home), home)
+	*now = now.Add(ceremonyTime + time.Second)
+	refused("an answer that took too long", ErrExpired, late)
+	if _, err := a.try(t, k, home); err != nil {
+		t.Fatal(err)
 	}
-	pw, err := LoadPassword(dir)
+	if len(a.used) != 1 {
+		t.Error("spent challenges that ran out are still remembered")
+	}
+}
+
+func TestACopiedPasskey(t *testing.T) {
+	a, _ := setup(t)
+	k, _ := made(t, a, home)
+	k.Count = 5
+	if _, err := a.try(t, k, home); err != nil {
+		t.Fatal(err)
+	}
+	k.Count = 3 // a copy that was used less
+	if _, err := a.try(t, k, home); !errors.Is(err, ErrCopied) {
+		t.Fatalf("a copy: %v", err)
+	}
+	k.Count = 6
+	if _, err := a.try(t, k, home); err != nil {
+		t.Fatalf("the real one afterwards: %v", err)
+	}
+}
+
+func TestASessionInUseGoesOn(t *testing.T) {
+	a, now := setup(t)
+	k, _ := made(t, a, home)
+	c, err := a.try(t, k, home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !pw.Match("a long password") || pw.Match("a long passworD") || pw.Match("") {
-		t.Fatal("the stored password matches the wrong things")
+	if a.Renew(request(c)) != nil {
+		t.Fatal("renewed at once")
 	}
-	os.WriteFile(filepath.Join(dir, PasswordFile), []byte("hunter2\n"), 0o600)
-	if _, err := LoadPassword(dir); err == nil {
-		t.Fatal("a file Bookshelf didn't write was taken as a password")
+	for range 5 { // five weeks, used every sixth day
+		*now = now.Add(6 * 24 * time.Hour)
+		next := a.Renew(request(c))
+		if next == nil || next.Value != c.Value || next.MaxAge != c.MaxAge || !next.Secure {
+			t.Fatalf("the browser's cookie wasn't renewed: %+v", next)
+		}
+	}
+	*now = now.Add(store.SessionAge + time.Second)
+	if _, ok := a.Session(request(c)); ok || a.Renew(request(c)) != nil {
+		t.Fatal("a session unused for a week still works")
+	}
+}
+
+func TestConfirmed(t *testing.T) {
+	a, now := setup(t)
+	k, _ := made(t, a, home)
+	c, _ := a.try(t, k, home)
+	ss, _ := a.Session(request(c))
+	if !a.Confirmed(ss) {
+		t.Fatal("not confirmed right after signing in")
+	}
+	*now = now.Add(2 * time.Hour)
+	a.Renew(request(c))
+	if ss, _ = a.Session(request(c)); a.Confirmed(ss) {
+		t.Fatal("using Bookshelf counts as using the passkey")
+	}
+}
+
+func TestLocalhost(t *testing.T) {
+	a, _ := setup(t)
+	k, _ := made(t, a, "http://localhost:8080")
+	c, err := a.try(t, k, "http://localhost:5173") // the port doesn't matter to a passkey
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Secure {
+		t.Fatal("Safari doesn't keep a secure cookie from http://localhost")
+	}
+	if _, err := a.try(t, k, home); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("a localhost passkey at the domain: %v", err)
+	}
+}
+
+func TestTheSetupCode(t *testing.T) {
+	a, now := setup(t)
+	make := func(code string) error {
+		_, err := a.Create(ctx, authtest.New().Make(options(t, a.CreationOptions, home), home), "", code)
+		return err
+	}
+	if err := make("0000-0000-0000-0000"); !errors.Is(err, ErrCode) {
+		t.Fatalf("no code was made: %v", err)
+	}
+	code, err := NewCode(a.dir)
+	if err != nil || len(code) != 19 {
+		t.Fatalf("code %q: %v", code, err)
+	}
+	path := filepath.Join(a.dir, CodeFile)
+	raw, _ := os.ReadFile(path)
+	if strings.Contains(string(raw), strings.ReplaceAll(code, "-", "")) {
+		t.Fatal("the code is kept as it is")
+	}
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+		t.Fatalf("the code's file is %v", info.Mode().Perm())
+	}
+	if err := make("0000-0000-0000-0000"); !errors.Is(err, ErrCode) {
+		t.Fatalf("a wrong code: %v", err)
+	}
+	// A passkey that goes wrong doesn't cost the code.
+	bad := authtest.New()
+	bad.Unasked = true
+	if _, err := a.Create(ctx, bad.Make(options(t, a.CreationOptions, home), home), "", code); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a passkey that didn't check who it was: %v", err)
+	}
+	if err := make(" " + strings.ToLower(strings.ReplaceAll(code, "-", " "))); err != nil {
+		t.Fatalf("the code typed another way: %v", err)
+	}
+	if err := make(code); !errors.Is(err, ErrCode) {
+		t.Fatalf("the code twice: %v", err)
+	}
+
+	first, _ := NewCode(a.dir)
+	second, _ := NewCode(a.dir)
+	if a.CheckCode(first) == nil || a.CheckCode(second) != nil {
+		t.Fatal("a new code should take the old one's place")
+	}
+	*now = now.Add(CodeAge + 2*time.Second)
+	if err := a.CheckCode(second); !errors.Is(err, ErrCode) {
+		t.Fatalf("a code that ran out: %v", err)
 	}
 }

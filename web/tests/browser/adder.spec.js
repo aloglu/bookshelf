@@ -1,10 +1,8 @@
 import { test, expect } from "@playwright/test";
+import { signIn } from "./owner.mjs";
 
 test("with nothing to report, manual entry sits right below the buttons", async ({ page }) => {
-  const login = await page.request.post("/api/session", {
-    headers: { Origin: "http://127.0.0.1:18323" }, data: { user: "admin", password: "review-browser-only" },
-  });
-  expect(login.ok()).toBeTruthy();
+  await signIn(page);
   await page.goto("/");
   await page.getByRole("button", { name: "Add book", exact: true }).click();
   const fine = page.locator("#adder .fine");
@@ -21,10 +19,7 @@ test("with nothing to report, manual entry sits right below the buttons", async 
 });
 
 for (const status of [404, 503]) test(`lookup ${status} leaves one clear manual-entry action`, async ({ page }, testInfo) => {
-  const login = await page.request.post("/api/session", {
-    headers: { Origin: "http://127.0.0.1:18323" }, data: { user: "admin", password: "review-browser-only" },
-  });
-  expect(login.ok()).toBeTruthy();
+  await signIn(page);
   const message = status === 404 ? "Open Library and Google Books don’t know this ISBN." : "The book sources are busy. Try again in a minute.";
   await page.route("**/api/lookup?*", (route) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify({ error: message }) }));
   await page.goto("/");

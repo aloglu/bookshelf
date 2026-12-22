@@ -193,9 +193,9 @@ jobs:
             {
               echo "Bookshelf $version"
               echo
-              echo "1. Set a password once:   ./bookshelf set-password"
-              echo "2. Start Bookshelf:       ./bookshelf"
-              echo "3. Open http://localhost:8080 in your browser and sign in as admin."
+              echo "1. Start Bookshelf:                      ./bookshelf"
+              echo "2. In a second terminal, get a code:     ./bookshelf setup-code"
+              echo "3. Open http://localhost:8080, choose Sign in, and make your passkey with it."
               echo
               echo "On Windows, use .\\bookshelf.exe instead of ./bookshelf."
               echo
@@ -214,7 +214,7 @@ jobs:
           exe="dist/bookshelf-${{ needs.checks.outputs.version }}-linux-amd64/bookshelf"
           "$exe" --version
           data="$(mktemp -d)"
-          BOOKSHELF_ADMIN_PASSWORD=ci "$exe" --data-dir "$data" --port 18200 &
+          "$exe" --data-dir "$data" --port 18200 &
           pid=$!
           for _ in $(seq 1 30); do PORT=18200 "$exe" health && break; sleep 1; done
           curl -sf http://127.0.0.1:18200/ | grep -q '<title>Bookshelf</title>'

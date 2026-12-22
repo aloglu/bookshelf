@@ -743,12 +743,17 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .signin > .i { width: 30px; height: 30px; margin-bottom: 14px; color: var(--muted); }
 .signin h2 { margin: 0 0 22px; font-family: var(--display); font-weight: 600; font-size: clamp(1.6rem, 3.6vw, 2.2rem); letter-spacing: -.01em; text-align: center; }
 .signin form { width: 100%; }
+.signin .err:empty { position: absolute; }   /* no row of its own until there is something to say */
+.signin .cmd { display: block; width: fit-content; margin-top: 6px; }
 :root[data-gated] .tools, :root[data-gated] .case, :root[data-gated] .summary, :root[data-gated] .nowreading, :root[data-gated] .elsewhere { display: none !important; }
 .drop { display: grid; place-items: center; gap: 4px; padding: 18px; border-radius: 10px; border: 1.5px dashed var(--line); text-align: center; color: var(--muted); font-size: .86rem; cursor: pointer; transition: border-color .2s, background-color .2s; }
 .drop b { color: var(--ink); font-weight: 600; }
 .drop.over { border-color: var(--accent); background: color-mix(in oklab, var(--accent) 8%, transparent); }
 .backups { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
 .backups li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; font-size: .9rem; }
+.passkeys .inp { max-width: 16rem; }
+.passkeys small { margin-top: 5px; }
+.passkeys .row-btns { flex-wrap: nowrap; }
 .backups small { display: block; color: var(--muted); font-size: .78rem; font-variant-numeric: tabular-nums; }
 .btn.sm { height: 32px; padding: 0 10px; font-size: .8rem; }
 

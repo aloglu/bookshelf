@@ -46,9 +46,14 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
 
-	mux.HandleFunc("GET /api/session", s.getSession)
+	mux.HandleFunc("POST /api/session/options", s.signInOptions)
 	mux.HandleFunc("POST /api/session", s.signIn)
 	mux.HandleFunc("DELETE /api/session", s.owner(s.signOut))
+	mux.HandleFunc("GET /api/passkeys", s.owner(s.listPasskeys))
+	mux.HandleFunc("POST /api/passkeys/options", s.passkeyOptions)
+	mux.HandleFunc("POST /api/passkeys", s.addPasskey)
+	mux.HandleFunc("PATCH /api/passkeys/{id}", s.owner(s.renamePasskey))
+	mux.HandleFunc("DELETE /api/passkeys/{id}", s.owner(s.removePasskey))
 
 	mux.HandleFunc("GET /api/library", s.getLibrary)
 	mux.HandleFunc("GET /covers/{name}", s.getCover)
@@ -106,7 +111,7 @@ const contentPolicy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval';
 	"object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
 
 // guard adds the headers every answer carries, refuses changes that don't
-// come from this site's own pages, and logs failures.
+// come from this site's own pages, and keeps a session in use alive.
 func (s *Server) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -117,6 +122,12 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && !s.sameOrigin(r) {
 			fail(w, http.StatusForbidden, "This change didn’t come from Bookshelf’s own page.")
 			return
+		}
+		// Only with the API's answers, which no cache keeps: a cover's may be kept for everyone.
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			if c := s.Auth.Renew(r); c != nil {
+				http.SetCookie(w, c)
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -136,16 +147,7 @@ func (s *Server) sameOrigin(r *http.Request) bool {
 		return true
 	}
 	u, err := url.Parse(origin)
-	if err != nil {
-		return false
-	}
-	host := r.Host
-	if s.Auth.Trusted(r) {
-		if fh := r.Header.Get("X-Forwarded-Host"); fh != "" {
-			host = strings.TrimSpace(strings.Split(fh, ",")[0])
-		}
-	}
-	return strings.EqualFold(u.Host, host)
+	return err == nil && strings.EqualFold(u.Host, r.Host)
 }
 
 // owner lets a request through only when it carries a valid session.
@@ -193,7 +195,10 @@ func readJSON(r *http.Request, v any) error {
 // failErr answers with the right status for a store or lookup error.
 func (s *Server) failErr(w http.ResponseWriter, r *http.Request, err error) {
 	var inv *store.InvalidError
+	var refused auth.Refusal
 	switch {
+	case errors.As(err, &refused):
+		fail(w, http.StatusForbidden, refused.Error())
 	case errors.As(err, &inv):
 		fail(w, http.StatusUnprocessableEntity, inv.Msg)
 	case errors.Is(err, store.ErrNotFound):

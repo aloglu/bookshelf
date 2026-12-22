@@ -1,7 +1,7 @@
 # Running Bookshelf on Unraid
 
 Unraid runs Bookshelf as a Docker container that you add through its web
-interface. No terminal is needed.
+interface.
 
 ## Add the container
 
@@ -52,12 +52,10 @@ interface. No terminal is needed.
    path is faster and skips Unraid's share layer. If your appdata share isn't
    on a cache pool, use `/mnt/user/appdata/bookshelf`.
 
-6. Add four **Variables**:
+6. Add two **Variables**:
 
    | Name | Key | Value |
    | --- | --- | --- |
-   | Password | `BOOKSHELF_ADMIN_PASSWORD` | A long password of your own |
-   | User name | `BOOKSHELF_ADMIN_USER` | `admin`, or a name you like |
    | User ID | `PUID` | `99` |
    | Group ID | `PGID` | `100` |
 
@@ -71,15 +69,34 @@ interface. No terminal is needed.
 
 Click the Bookshelf icon on the Docker tab and choose **WebUI**, or open
 `http://YOUR-SERVER:8080` in your browser (with your server's address or name,
-for example `http://tower.local:8080`). You'll see an empty shelf. Click the
-**Sign in** icon at the top right and sign in with the user name and password
-you set.
+for example `http://tower.local:8080`). You'll see an empty shelf.
 
 The Docker tab shows the container as **healthy** once it is ready; Bookshelf
 checks itself every 30 seconds.
 
-From your phone, open the same address while on your home Wi-Fi.
-[Using Bookshelf](using-bookshelf.md) shows the rest.
+## Make your passkey
+
+You sign in to Bookshelf with a passkey: your fingerprint, face or device PIN,
+or your password manager. There is no password. Browsers allow passkeys only at
+a secure address, so at `http://YOUR-SERVER:8080` the shelf can be browsed but
+not signed in to.
+
+1. Give Bookshelf an `https://` address:
+   [Tailscale](remote-access.md#tailscale-just-for-you) if the shelf is only for
+   you, or a [Cloudflare Tunnel](remote-access.md#cloudflare-tunnel-a-public-address-without-opening-your-router)
+   or [your own reverse proxy](remote-access.md#your-own-reverse-proxy) if
+   visitors should see it. Use this address from now on, at home too.
+2. On the Docker tab, click the Bookshelf icon, choose **Console**, and run:
+
+   ```bash
+   bookshelf setup-code
+   ```
+
+3. Open the `https://` address, click the **Sign in** icon at the top right,
+   type the code, click **Make a passkey** and follow what your browser asks.
+
+You're now signed in. The code works once, for 15 minutes; if it runs out, ask
+for another. [Using Bookshelf](using-bookshelf.md) shows the rest.
 
 ## Updating
 
@@ -95,5 +112,4 @@ folder. See [Updating](updating.md) for more.
 - **Backups** are made every day in `/mnt/cache/appdata/bookshelf/backups`.
   Unraid's own appdata backup plugin can copy that folder elsewhere too. See
   [Backups](backups.md).
-- **Other settings** (a reverse proxy's address, a Google Books key) are more
-  **Variables**; see [Docker → Other settings](docker.md#other-settings).
+- **Other settings** (such as a Google Books key) are more **Variables**; see [Docker → Other settings](docker.md#other-settings).

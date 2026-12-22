@@ -65,6 +65,24 @@ func dropPrivileges(dataDir string) error {
 	return nil
 }
 
+// matchOwner gives a file just made in the data folder to the folder's own
+// user. A command run in a container (docker exec) runs as root, and the
+// server, which doesn't, has to read what it leaves.
+func matchOwner(path, dataDir string) error {
+	if os.Getuid() != 0 {
+		return nil
+	}
+	info, err := os.Stat(dataDir)
+	if err != nil {
+		return err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return nil
+	}
+	return os.Lchown(path, int(st.Uid), int(st.Gid))
+}
+
 func idFrom(key string) (int, error) {
 	v := os.Getenv(key)
 	if v == "" {

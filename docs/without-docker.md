@@ -38,19 +38,21 @@ program, `bookshelf` (`bookshelf.exe` on Windows).
 - **Linux:** right-click in the folder and choose **Open in Terminal**, or use
   `cd` to get there.
 
-## Step 3: Set your password (once)
-
-Run:
+## Step 3: Start Bookshelf
 
 | System | Command |
 | --- | --- |
-| Windows | `.\bookshelf.exe set-password` |
-| macOS, Linux | `./bookshelf set-password` |
+| Windows | `.\bookshelf.exe` |
+| macOS, Linux | `./bookshelf` |
 
-Type a password (at least 8 characters) and press **Enter**, then type it
-again. Nothing appears while you type; that's normal. Your user name is
-`admin`. Bookshelf keeps the password in its data folder, as a one-way hash
-that can't be turned back into the password.
+You should see a line like this:
+
+```text
+level=INFO msg="Bookshelf is running" version=3.0.0 address=http://localhost:8080 data=/home/you/.local/share/com.aloglu.bookshelf
+```
+
+Open **http://localhost:8080**. You'll see an empty shelf. Keep the terminal
+window open while you use Bookshelf; press **Ctrl+C** in it to stop.
 
 **macOS says the program "cannot be opened" or "is damaged":** macOS is wary
 of programs downloaded from the internet that aren't from the App Store. Run
@@ -63,29 +65,25 @@ xattr -d com.apple.quarantine bookshelf
 **Windows shows "Windows protected your PC":** click **More info**, then **Run
 anyway**.
 
-## Step 4: Start Bookshelf
-
-| System | Command |
-| --- | --- |
-| Windows | `.\bookshelf.exe` |
-| macOS, Linux | `./bookshelf` |
-
-You should see a line like this:
-
-```text
-level=INFO msg="Bookshelf is running" version=2.0.0 address=http://localhost:8080 data=/home/you/.local/share/com.aloglu.bookshelf user=admin
-```
-
-Open **http://localhost:8080**. You'll see an empty shelf. Click the **Sign
-in** icon at the top right and sign in with the user name `admin` and your
-password. Keep the terminal window open while you use Bookshelf; press
-**Ctrl+C** in it to stop.
-
 On Windows, the firewall may ask whether Bookshelf may use the network. Allow
 it on **private networks** if you want to open Bookshelf from your phone at
 home.
 
-To change the password, run `set-password` again and restart Bookshelf.
+## Step 4: Make your passkey (once)
+
+You sign in to Bookshelf with a passkey: your fingerprint, face or device PIN,
+or your password manager. There is no password. To make the first one, leave
+Bookshelf running, open a second terminal in the same folder (as in step 2) and
+ask for a setup code:
+
+| System | Command |
+| --- | --- |
+| Windows | `.\bookshelf.exe setup-code` |
+| macOS, Linux | `./bookshelf setup-code` |
+
+In the browser, click the **Sign in** icon at the top right, type the code,
+click **Make a passkey** and follow what your browser asks. You're now signed
+in. The code works once, for 15 minutes; if it runs out, ask for another.
 
 ## Where your library is kept
 
@@ -98,8 +96,8 @@ Unless you choose a folder, Bookshelf keeps everything in:
 | Linux | `~/.local/share/com.aloglu.bookshelf` |
 
 To use another folder, add `--data-dir` to every command, for example
-`./bookshelf --data-dir ~/Documents/Bookshelf` (and the same with
-`set-password`).
+`./bookshelf --data-dir ~/Documents/Bookshelf` and
+`./bookshelf setup-code --data-dir ~/Documents/Bookshelf`.
 
 ## Options
 
@@ -110,18 +108,20 @@ To use another folder, add `--data-dir` to every command, for example
 | `--host <address>` | every address | Who may connect: by default other devices at home can reach it; `127.0.0.1` allows only this computer |
 
 The same can be set as `BOOKSHELF_DATA_DIR`, `PORT` and `BOOKSHELF_HOST`.
-`./bookshelf --help` lists everything, including `BOOKSHELF_ADMIN_USER` for a
-user name other than `admin`. A password in `BOOKSHELF_ADMIN_PASSWORD` is used
-instead of the one set with `set-password`, if you prefer that.
+`./bookshelf --help` lists everything.
 
 ## Using it from your phone
 
 While Bookshelf runs, other devices on your home Wi-Fi can open it at your
 computer's address, for example `http://192.168.1.20:8080`. To find the
 address: on Windows run `ipconfig`; on macOS open System Settings → Wi-Fi →
-Details; on Linux run `hostname -I`. Your computer has to be on and Bookshelf
-running, which is why a server or NAS is a better long-term home (see the
-[guides](README.md)).
+Details; on Linux run `hostname -I`. There you can browse the shelf but not
+sign in: browsers allow passkeys only at a secure address. To add books from
+your phone, give Bookshelf one, for example with
+[Tailscale](remote-access.md#tailscale-just-for-you).
+
+Your computer has to be on and Bookshelf running, which is why a server or NAS
+is a better long-term home (see the [guides](README.md)).
 
 ## Starting automatically on Linux
 

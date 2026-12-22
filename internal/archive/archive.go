@@ -1,7 +1,7 @@
 // Package archive reads and writes Bookshelf archives (.bookshelf files), the
 // one format used for backups and for full exports: a zip holding
 // manifest.json, library.json (books, readings, notes and highlights, and
-// settings; never sessions), every cover under covers/ and the library's own
+// settings; never passkeys or sessions), every cover under covers/ and the library's own
 // icon, if it has one, under icon/.
 package archive
 

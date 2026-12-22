@@ -3,7 +3,7 @@
   // sections and then one at a time). Every change shows at once and saves itself; dragging a color or a slider saves when it comes to
   // rest. The shelf section has a preview of the shelf, by day or by evening, drawn by the shelf's own rules.
   import { untrack } from "svelte";
-  import { ui, data, patchSettings, reload, signOut, showSort, checkUpdates, setIcon, iconURL } from "../lib/app.svelte.js";
+  import { ui, data, patchSettings, reload, showSort, checkUpdates, setIcon, iconURL } from "../lib/app.svelte.js";
   import { SORT_WAYS, fold, isPhone, lastName, reheight, sortBooks, spineHeight } from "../engine/model.js";
   import { api } from "../lib/api.js";
   import { toast, savedToast } from "../lib/toast.js";
@@ -14,6 +14,7 @@
   import { setNotesHidden, previewClippings, importClippings } from "../lib/app.svelte.js";
   import { plural } from "../engine/model.js";
   import { ICON } from "../lib/notes.js";
+  import Passkeys from "./Passkeys.svelte";
 
   let { active, section, onSection, onExport } = $props();
 
@@ -23,7 +24,7 @@
     ["site", "Header and footer", "The name, its icon, your links, the footer"],
     ["visitors", "Visitors", "Access, notes, how they arrive, a book’s page"],
     ["library", "Your library", "Import, export, notes, backups"],
-    ["about", "About", "Your account, the version, Bookshelf"],
+    ["about", "About", "Your passkeys, the version, Bookshelf"],
   ];
   const NETS = {
     goodreads: { name: "Goodreads", host: /(^|\.)goodreads\.com$/, url: (v) => /^\d+(-[\w-]+)?$/.test(v) ? `https://www.goodreads.com/user/show/${v}` : `https://www.goodreads.com/${v}` },
@@ -68,7 +69,9 @@
     onSection(k);
   }
   // Esc first drops a question or a file waiting to be confirmed; then it leaves the page.
+  let passkeys = $state();
   export function dismiss() {
+    if (passkeys?.dismiss()) return true;
     if (!restoring && !upload && !clips) return false;
     restoring = null; upload = null; clips = null;
     return true;
@@ -246,7 +249,6 @@
       savedToast(file ? "Saved. The new icon is in place." : "Saved. Bookshelf’s icon is back.");
     } catch (err) { toast(err.message); }
   }
-  async function out() { try { await signOut(); } catch (err) { toast(err.message); } }
   const ICONS = {
     shelf: `<path d="M3 20h18M5 20V6h3v14M10 20V4h3v16M15.5 20l-1-12 3-.4 1.4 12.4"/>`,
     site: `<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h4"/>`,
@@ -512,10 +514,7 @@
       </div>
 
     {:else if shown === "about"}
-      <div class="sgroup"><h3>Account</h3>
-        <div class="srow">{@render name(`Signed in as ${ui.user}`)}<div class="sctl"><button type="button" class="btn sm" onclick={out}>Sign out</button></div></div>
-        <p class="fine">To change it, set <span class="tag">BOOKSHELF_ADMIN_PASSWORD</span> or run <span class="tag">bookshelf set-password</span>, then restart.</p>
-      </div>
+      <Passkeys bind:this={passkeys} />
       <div class="sgroup"><h3>Version</h3>
         {#if ui.update?.dev}
           <div class="srow">{@render name(`Bookshelf ${ui.update.version}`, "Development builds aren’t checked")}<div class="sctl"></div></div>

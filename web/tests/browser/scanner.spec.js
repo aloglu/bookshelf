@@ -1,11 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { test, expect } from "@playwright/test";
+import { signIn } from "./owner.mjs";
 
-async function signIn(page) {
-  const login = await page.request.post("/api/session", {
-    headers: { Origin: "http://127.0.0.1:18323" }, data: { user: "admin", password: "review-browser-only" },
-  });
-  expect(login.ok()).toBeTruthy();
+async function openScanner(page) {
+  await signIn(page);
   await page.goto("/");
   await page.getByRole("button", { name: "Add book", exact: true }).click();
   await page.getByRole("button", { name: "Scan barcode", exact: true }).click();
@@ -31,7 +29,7 @@ test("the bundled WASM reader decodes a real video frame and releases the track"
       return stream;
     };
   });
-  await signIn(page);
+  await openScanner(page);
   await expect(page.locator("#isbn")).toHaveValue("9780140328721");
   await expect.poll(() => page.evaluate(() => window.scannerTracks?.every((track) => track.readyState === "ended"))).toBe(true);
   expect(await page.locator("#adder video").evaluate((video) => video.srcObject)).toBeNull();
@@ -57,7 +55,7 @@ test("close and reopen during permission does not let the old scan own the new s
       return Promise.resolve(stream);
     };
   });
-  await signIn(page);
+  await openScanner(page);
   await expect.poll(() => page.evaluate(() => window.cameraRequests)).toBe(1);
   await page.getByRole("button", { name: "Type it instead", exact: true }).click();
   await page.getByRole("button", { name: "Scan barcode", exact: true }).click();

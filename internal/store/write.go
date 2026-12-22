@@ -336,13 +336,77 @@ func (s *Store) UpdateSettings(ctx context.Context, edit func(*Settings)) (Setti
 	return s.Snapshot().Settings, err
 }
 
-// ---------------------------------------------------------------- sessions
+// ---------------------------------------------------------------- passkeys and sessions
 
-// AddSession records a signed-in device.
-func (s *Store) AddSession(ctx context.Context, ss Session) error {
+// AddPasskey keeps a new passkey.
+func (s *Store) AddPasskey(ctx context.Context, p Passkey) error {
+	name, err := passkeyName(p.Name)
+	if err != nil {
+		return err
+	}
 	return s.change(ctx, func(tx *sql.Tx, _ *Snapshot) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO sessions (token_hash, created_at, expires_at, last_seen, user_agent) VALUES (?, ?, ?, ?, ?)`,
-			ss.TokenHash, stamp(ss.CreatedAt), stamp(ss.ExpiresAt), stamp(ss.LastSeen), ss.UserAgent)
+		_, err := tx.ExecContext(ctx, `INSERT INTO passkeys (id, site, name, credential, created_at, used_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			p.ID, p.Site, name, string(p.Credential), stamp(p.CreatedAt), stamp(p.UsedAt))
+		return err
+	})
+}
+
+func passkeyName(name string) (string, error) {
+	name = strings.Join(strings.Fields(name), " ")
+	if name == "" {
+		return "Passkey", nil
+	}
+	if len([]rune(name)) > 60 {
+		return "", invalid("The name is longer than 60 characters.")
+	}
+	return name, nil
+}
+
+// RenamePasskey changes what the owner calls a passkey.
+func (s *Store) RenamePasskey(ctx context.Context, id, name string) error {
+	name, err := passkeyName(name)
+	if err != nil {
+		return err
+	}
+	return s.change(ctx, func(tx *sql.Tx, snap *Snapshot) error {
+		if _, ok := snap.Passkey(id); !ok {
+			return ErrNotFound
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE passkeys SET name=? WHERE id=?`, name, id)
+		return err
+	})
+}
+
+// RemovePasskey forgets a passkey and signs out every device that signed in
+// with it. The last one stays: without it nobody could sign in.
+func (s *Store) RemovePasskey(ctx context.Context, id string) error {
+	return s.change(ctx, func(tx *sql.Tx, snap *Snapshot) error {
+		if _, ok := snap.Passkey(id); !ok {
+			return ErrNotFound
+		}
+		if len(snap.Passkeys) == 1 {
+			return invalid("This is your only passkey. Add another before removing it.")
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM passkeys WHERE id=?`, id)
+		return err
+	})
+}
+
+// SignIn records a device signed in with p (whose credential and time of use
+// are kept as given), in place of the session it had before, if any.
+func (s *Store) SignIn(ctx context.Context, p Passkey, ss Session, before string) error {
+	return s.change(ctx, func(tx *sql.Tx, snap *Snapshot) error {
+		if _, ok := snap.Passkey(p.ID); !ok { // removed a moment ago
+			return ErrNotFound
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE passkeys SET credential=?, used_at=? WHERE id=?`, string(p.Credential), stamp(p.UsedAt), p.ID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash=?`, before); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO sessions (token_hash, passkey_id, created_at, expires_at, last_seen) VALUES (?, ?, ?, ?, ?)`,
+			ss.TokenHash, p.ID, stamp(ss.CreatedAt), stamp(ss.ExpiresAt), stamp(ss.LastSeen))
 		return err
 	})
 }
@@ -358,14 +422,8 @@ func (s *Store) RemoveSession(ctx context.Context, tokenHash string) error {
 // SessionAge is how long a session lasts after it was last used.
 const SessionAge = 7 * 24 * time.Hour
 
-// TouchSession records that a device was seen and extends its session, at
-// most once an hour so that requests don't write to the disk.
-func (s *Store) TouchSession(ctx context.Context, tokenHash string) error {
-	ss, ok := s.Snapshot().Sessions[tokenHash]
-	if !ok || s.now().Sub(ss.LastSeen) < time.Hour {
-		return nil
-	}
-	now := s.now()
+// TouchSession records that a device was seen and extends its session.
+func (s *Store) TouchSession(ctx context.Context, tokenHash string, now time.Time) error {
 	return s.change(ctx, func(tx *sql.Tx, _ *Snapshot) error {
 		_, err := tx.ExecContext(ctx, `UPDATE sessions SET last_seen=?, expires_at=? WHERE token_hash=?`, stamp(now), stamp(now.Add(SessionAge)), tokenHash)
 		return err

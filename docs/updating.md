@@ -1,7 +1,7 @@
 # Updating Bookshelf
 
 Updating replaces the program. Some versions also bring your library up to
-date the first time they start (2.1 does, to keep notes); after that, the
+date the first time they start (3.0 does, to keep passkeys); after that, the
 older version can't open it. So **Back up now** first (Settings → Your
 library → Backups): to go back, start the older version on an empty data
 folder and restore that backup.
@@ -20,6 +20,22 @@ for updates**; new versions are always listed on the
 
 Then follow the steps for your setup below.
 
+## From 2.x to 3.0
+
+3.0 replaces the user name and password with a passkey. Your library is kept;
+only signing in changes, and every device is signed out once.
+
+1. Make sure you can open Bookshelf at an `https://` address, or at `localhost`
+   on the computer it runs on: signing in works nowhere else (see
+   [Putting your shelf online](remote-access.md)).
+2. **Back up now** and download that backup, then update as below.
+3. Make your passkey with a setup code (see
+   [Signing in](using-bookshelf.md#signing-in)).
+4. Tidy up: `BOOKSHELF_ADMIN_USER`, `BOOKSHELF_ADMIN_PASSWORD` and
+   `BOOKSHELF_TRUSTED_PROXIES` do nothing any more, so take them out of your
+   setup. If you used `set-password`, delete the file `password` in the data
+   folder.
+
 ## Docker Compose (also Raspberry Pi)
 
 In the folder with `compose.yml`:
@@ -34,7 +50,7 @@ with it. Afterwards you can remove the old download with `docker image prune`.
 
 If your `compose.yml` names a version (such as
 `ghcr.io/aloglu/bookshelf:2.0.0`), change the number first. `:latest` always
-follows the newest release; `:2` follows the newest 2.x.
+follows the newest release; `:3` follows the newest 3.x.
 
 ## Docker without Compose
 

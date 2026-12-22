@@ -66,7 +66,6 @@ type readingView struct {
 
 type libraryView struct {
 	Owner    bool          `json:"owner"`
-	User     string        `json:"user,omitempty"`
 	Settings any           `json:"settings"`
 	Books    []bookView    `json:"books"`
 	Reading  []readingView `json:"reading"` // books being read now, the most recently started first
@@ -123,9 +122,6 @@ func (s *Server) view(owner bool) *libraryView {
 		return v.(*libraryView)
 	}
 	v := build(snap, owner)
-	if owner {
-		v.User = s.Auth.User()
-	}
 	// Forget views of older snapshots.
 	s.views.Range(func(k, _ any) bool {
 		if k.(viewKey).snap != snap {

@@ -2,6 +2,7 @@
 // the library is fetched again (it is built once per change on the server) and the shelf and the open
 // book are brought up to date in place.
 import { api, apiText } from "./api.js";
+import { makePasskey, usePasskey } from "./passkeys.js";
 import { toast } from "./toast.js";
 import { plain } from "./markdown.js";
 import { shelfBooks } from "../engine/model.js";
@@ -20,7 +21,7 @@ export const data = {
 };
 // What the interface around the shelf shows.
 export const ui = $state({
-  ready: false, gated: false, owner: false, user: "",
+  ready: false, gated: false, owner: false,
   name: "Bookshelf", nameMd: "Bookshelf", // the library's name as words, and as written (it may hold Markdown)
   view: "shelf", notesFor: null, noteId: "", section: "", // notesFor: the book (its key) whose notes page is showing, noteId the one note shown on its own page; section: the Settings section shown ("" for their list, on a phone)
   query: "", sort: "author", desc: false, selecting: false, chosen: 0,
@@ -48,7 +49,7 @@ export async function load() {
   library = lib; readings = rs;
   books = shelfBooks(lib, rs, lib.settings);
   if (first) Object.assign(ui, { sort: lib.settings.sort, desc: !!lib.settings.sortDesc });
-  Object.assign(ui, { ready: true, gated: false, owner: lib.owner, user: lib.user || "" });
+  Object.assign(ui, { ready: true, gated: false, owner: lib.owner });
   setName(lib.settings.name);
   applyLook(lib.settings);
   Object.assign(view, { books, owner: lib.owner, settings: lib.settings, query: ui.query, sort: ui.sort, desc: ui.desc });
@@ -86,8 +87,9 @@ export function showSort(s, desc) {
 }
 
 /* ---------- Signing in ---------- */
-export async function signIn(user, password) {
-  await api("POST", "/api/session", { user, password });
+// With a passkey, or with a setup code, which makes one first.
+export async function signIn(code = "") {
+  await (code ? makePasskey(code) : usePasskey());
   await reload({ animate: true });
 }
 export async function signOut() {
@@ -96,7 +98,7 @@ export async function signOut() {
   toast("Signed out. The shelf is as visitors see it.");
 }
 // The owner's session ended elsewhere (expired, signed out on another device): show what visitors see.
-async function guard(run) {
+export async function guard(run) {
   try {
     return await run();
   } catch (err) {

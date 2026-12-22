@@ -63,7 +63,7 @@ jobs:
       - name: The program serves the frontend
         run: |
           data="$(mktemp -d)"
-          BOOKSHELF_ADMIN_PASSWORD=ci ./bookshelf --data-dir "$data" --port 18200 &
+          ./bookshelf --data-dir "$data" --port 18200 &
           pid=$!
           for _ in $(seq 1 30); do PORT=18200 ./bookshelf health && break; sleep 1; done
           curl -sf http://127.0.0.1:18200/ | grep -q '<title>Bookshelf</title>'

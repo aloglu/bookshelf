@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs a Bookshelf image through its life: start, health, sign-in, a book with
-# a cover, a backup, a restart that keeps everything, the data folder owned by
+# Runs a Bookshelf image through its life: start, health, a passkey made with a
+# setup code, a book with a cover, a backup, a restart that keeps everything, the data folder owned by
 # PUID:PGID, and a clean stop.
 #
 #   docker/smoke-test.sh <image>
@@ -10,7 +10,6 @@ set -euo pipefail
 
 IMAGE="${1:?Usage: docker/smoke-test.sh <image>}"
 PORT="${SMOKE_PORT:-18199}"
-PASSWORD="smoke-test-password"
 NAME="bookshelf-smoke-$$"
 # The container gives the data folder to its own user, so it lives inside a
 # folder of ours that we can always delete afterwards.
@@ -33,8 +32,7 @@ json() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 api() { curl -sf -b "$JAR" -H "Origin: $BASE" "$@"; }
 
 start() {
-    docker run -d --name "$NAME" -p "127.0.0.1:$PORT:8080" -e BOOKSHELF_ADMIN_PASSWORD="$PASSWORD" \
-        -e PUID=1234 -e PGID=1234 -v "$DATA:/data" "$IMAGE" >/dev/null
+    docker run -d --name "$NAME" -p "127.0.0.1:$PORT:8080" -e PUID=1234 -e PGID=1234 -v "$DATA:/data" "$IMAGE" >/dev/null
 }
 wait_healthy() {
     for _ in $(seq 1 60); do
@@ -47,10 +45,9 @@ wait_healthy() {
     fail "not healthy after 60 seconds"
 }
 
-step "Refusals"
-# Both must stop at once with a plain message (and a failing exit, which the pipe ignores).
-{ docker run --rm "$IMAGE" 2>&1 || true; } | grep -q "set BOOKSHELF_ADMIN_PASSWORD" || fail "started without a password"
-{ docker run --rm -e BOOKSHELF_ADMIN_PASSWORD=x -e PUID=0 "$IMAGE" 2>&1 || true; } | grep -q "must not be 0" || fail "agreed to run as root"
+step "Refusing to run as root"
+# It must stop at once with a plain message (and a failing exit, which the pipe ignores).
+{ docker run --rm -e PUID=0 "$IMAGE" 2>&1 || true; } | grep -q "must not be 0" || fail "agreed to run as root"
 
 step "Starting $IMAGE"
 start
@@ -58,9 +55,29 @@ wait_healthy
 curl -sf "$BASE/" | grep -q '<title>Bookshelf</title>' || fail "the page isn't served"
 curl -sf "$BASE/978-0-679-72342-4" | grep -q '<title>Bookshelf</title>' || fail "a book's address isn't the app"
 
-step "Signing in"
-curl -sf -c "$JAR" -H "Origin: $BASE" -H 'Content-Type: application/json' \
-    -d "{\"user\":\"admin\",\"password\":\"$PASSWORD\"}" "$BASE/api/session" >/dev/null || fail "could not sign in"
+step "Making a passkey"
+# The command runs as root in the container, and the server, which doesn't, must be able to read what it leaves.
+docker logs "$NAME" 2>&1 | grep -q "setup-code" || fail "doesn't say how to set up a passkey"
+code="$(docker exec "$NAME" bookshelf setup-code | sed -n 's/^Setup code: //p')"
+[ -n "$code" ] || fail "no setup code"
+curl -sf -H "Origin: $BASE" -H 'Content-Type: application/json' -d "{\"origin\":\"http://localhost\",\"code\":\"$code\"}" \
+    "$BASE/api/passkeys/options" >"$WORK/options.json" || fail "the setup code wasn't taken"
+# A passkey as a device would make it. Its public key is a fixed point, P-256's own generator: it never has to sign.
+python3 - "$WORK" "$code" <<'PY'
+import base64, hashlib, json, sys
+work, code = sys.argv[1:]
+b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+challenge = json.load(open(work + "/options.json"))["publicKey"]["challenge"]
+key = bytes.fromhex("a5010203262001215820" "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296"
+                    "225820" "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5")
+ident = b"smoke-test-key-1"
+auth = hashlib.sha256(b"localhost").digest() + bytes.fromhex("4500000000") + bytes(16) + bytes([0, 16]) + ident + key
+attestation = b"\xa3\x63fmt\x64none\x67attStmt\xa0\x68authData\x58" + bytes([len(auth)]) + auth
+client = json.dumps({"type": "webauthn.create", "challenge": challenge, "origin": "http://localhost", "crossOrigin": False}).encode()
+json.dump({"code": code, "name": "Smoke test", "credential": {"id": b64(ident), "rawId": b64(ident), "type": "public-key",
+    "clientExtensionResults": {}, "response": {"clientDataJSON": b64(client), "attestationObject": b64(attestation)}}}, open(work + "/passkey.json", "w"))
+PY
+curl -sf -c "$JAR" -H "Origin: $BASE" -H 'Content-Type: application/json' -d "@$WORK/passkey.json" "$BASE/api/passkeys" || fail "the passkey wasn't taken"
 
 step "A book with a cover"
 id="$(api -H 'Content-Type: application/json' -d '{"title":"Pale Fire","author":"Vladimir Nabokov","identifier":"9780679723424","pages":315}' "$BASE/api/books" | json 'd["id"]')"
@@ -81,6 +98,7 @@ step "Restarting keeps everything"
 docker restart "$NAME" >/dev/null
 wait_healthy
 curl -sf "$BASE/api/library" | json 'd["books"][0]["title"]' | grep -q '^Pale Fire$' || fail "the book is gone after a restart"
+api "$BASE/api/passkeys" | json 'd[0]["name"]' | grep -q '^Smoke test$' || fail "the passkey is gone after a restart"
 api "$BASE/api/backups" | json 'len(d)' | grep -q '^[1-9]' || fail "the backups are gone after a restart"
 
 step "The data belongs to PUID:PGID"

@@ -6,74 +6,15 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/aloglu/bookshelf/internal/auth"
 	"github.com/aloglu/bookshelf/internal/covers"
 	"github.com/aloglu/bookshelf/internal/isbn"
 	"github.com/aloglu/bookshelf/internal/lookup"
 	"github.com/aloglu/bookshelf/internal/store"
 	"github.com/aloglu/bookshelf/internal/updates"
 )
-
-// ---------------------------------------------------------------- session
-
-func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
-	if s.isOwner(r) {
-		writeJSON(w, http.StatusOK, map[string]any{"owner": true, "user": s.Auth.User()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"owner": false})
-}
-
-func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
-	var in struct{ User, Password string }
-	if err := readJSON(r, &in); err != nil {
-		s.failErr(w, r, err)
-		return
-	}
-	token, err := s.Auth.SignIn(r.Context(), s.Auth.Client(r), strings.TrimSpace(in.User), in.Password, r.UserAgent())
-	var locked *auth.LockedError
-	switch {
-	case errors.As(err, &locked):
-		minutes := int(locked.Wait.Minutes()) + 1
-		fail(w, http.StatusTooManyRequests, "Too many wrong passwords. Try again in "+plural(minutes, "minute")+".")
-		return
-	case errors.Is(err, auth.ErrWrong):
-		fail(w, http.StatusUnauthorized, "That user name and password don’t match.")
-		return
-	case err != nil:
-		s.failErr(w, r, err)
-		return
-	}
-	http.SetCookie(w, &http.Cookie{Name: auth.CookieName, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
-		Secure: s.https(r), MaxAge: int(auth.SessionAge / time.Second)})
-	writeJSON(w, http.StatusOK, map[string]any{"owner": true, "user": s.Auth.User()})
-}
-
-func (s *Server) https(r *http.Request) bool {
-	return r.TLS != nil || (s.Auth.Trusted(r) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"))
-}
-
-func (s *Server) signOut(w http.ResponseWriter, r *http.Request) {
-	if h, ok := s.Auth.Session(r); ok {
-		if err := s.Auth.SignOut(r.Context(), h); err != nil {
-			s.failErr(w, r, err)
-			return
-		}
-	}
-	http.SetCookie(w, &http.Cookie{Name: auth.CookieName, Value: "", Path: "/", HttpOnly: true, MaxAge: -1})
-	writeJSON(w, http.StatusOK, map[string]any{"owner": false})
-}
-
-func plural(n int, word string) string {
-	if n == 1 {
-		return "1 " + word
-	}
-	return strconv.Itoa(n) + " " + word + "s"
-}
 
 // ---------------------------------------------------------------- books
 

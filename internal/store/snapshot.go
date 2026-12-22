@@ -17,6 +17,8 @@ type Snapshot struct {
 	Readings map[string][]Reading // by book id, oldest first
 	Entries  map[string][]Entry   // notes and highlights by book id, oldest first
 	Settings Settings
+	Owner    []byte             // the owner's id, as passkey managers know it
+	Passkeys []Passkey          // in the order they were made
 	Sessions map[string]Session // by token hash
 }
 
@@ -71,6 +73,16 @@ func (s *Snapshot) Entry(id string) (Entry, bool) {
 		}
 	}
 	return Entry{}, false
+}
+
+// Passkey returns the passkey with id.
+func (s *Snapshot) Passkey(id string) (Passkey, bool) {
+	for _, p := range s.Passkeys {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return Passkey{}, false
 }
 
 // Reading returns the reading with id.
@@ -228,14 +240,47 @@ func load(ctx context.Context, q querier) (*Snapshot, error) {
 	}
 	snap.Settings.upgrade()
 
-	rows, err = q.QueryContext(ctx, `SELECT token_hash, created_at, expires_at, last_seen, user_agent FROM sessions`)
+	rows, err = q.QueryContext(ctx, `SELECT id FROM owner`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		if err := rows.Scan(&snap.Owner); err != nil {
+			rows.Close()
+			return nil, err
+		}
+	}
+	if err := closeRows(rows); err != nil {
+		return nil, err
+	}
+
+	rows, err = q.QueryContext(ctx, `SELECT id, site, name, credential, created_at, used_at FROM passkeys ORDER BY created_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var p Passkey
+		var c, u string
+		if err := rows.Scan(&p.ID, &p.Site, &p.Name, &p.Credential, &c, &u); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		p.CreatedAt, _ = time.Parse(time.RFC3339Nano, c)
+		p.UsedAt, _ = time.Parse(time.RFC3339Nano, u)
+		snap.Passkeys = append(snap.Passkeys, p)
+	}
+	if err := closeRows(rows); err != nil {
+		return nil, err
+	}
+
+	rows, err = q.QueryContext(ctx, `SELECT token_hash, passkey_id, created_at, expires_at, last_seen FROM sessions`)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var ss Session
 		var c, e, l string
-		if err := rows.Scan(&ss.TokenHash, &c, &e, &l, &ss.UserAgent); err != nil {
+		if err := rows.Scan(&ss.TokenHash, &ss.PasskeyID, &c, &e, &l); err != nil {
 			rows.Close()
 			return nil, err
 		}

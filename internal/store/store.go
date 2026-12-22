@@ -127,13 +127,18 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("change entries to passages and places: %w", err)
 		}
 	}
+	if version < 4 {
+		if _, err := tx.ExecContext(ctx, schemaV4); err != nil {
+			return fmt.Errorf("add passkeys: %w", err)
+		}
+	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-const schemaVersion = 3
+const schemaVersion = 4
 
 const schemaV1 = `
 CREATE TABLE books (
@@ -253,4 +258,31 @@ ALTER TABLE entries_new RENAME TO entries;
 CREATE INDEX entries_book ON entries(book_id, created_at);
 CREATE INDEX entries_reading ON entries(reading_id);
 ALTER TABLE books ADD COLUMN notes_hidden INTEGER NOT NULL DEFAULT 0;
+`
+
+// schemaV4 (3.0) signs the owner in with passkeys. The owner's id is what
+// passkey managers file this library's passkeys under: random, so that two
+// libraries at one address (localhost, say) never overwrite each other's.
+// Sessions made with a password end.
+const schemaV4 = `
+CREATE TABLE owner (id BLOB NOT NULL);
+INSERT INTO owner (id) VALUES (randomblob(32));
+
+CREATE TABLE passkeys (
+	id         TEXT PRIMARY KEY,
+	site       TEXT NOT NULL,
+	name       TEXT NOT NULL,
+	credential TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	used_at    TEXT NOT NULL
+);
+
+DROP TABLE sessions;
+CREATE TABLE sessions (
+	token_hash TEXT PRIMARY KEY,
+	passkey_id TEXT NOT NULL REFERENCES passkeys(id) ON DELETE CASCADE,
+	created_at TEXT NOT NULL,
+	expires_at TEXT NOT NULL,
+	last_seen  TEXT NOT NULL
+);
 `

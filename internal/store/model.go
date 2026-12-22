@@ -152,11 +152,22 @@ type Entry struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
-// Session is a signed-in device.
+// Passkey is one the owner made for signing in. It works only at the site it
+// was made at.
+type Passkey struct {
+	ID         string // the credential's own id, base64url
+	Site       string // the host name it was made at: books.example.com, localhost
+	Name       string // what the owner calls it
+	Credential []byte // the public key and what goes with it, as JSON (see package auth)
+	CreatedAt  time.Time
+	UsedAt     time.Time // when it last signed someone in
+}
+
+// Session is a signed-in device. It ends with the passkey it signed in with.
 type Session struct {
-	TokenHash string    `json:"-"`
-	CreatedAt time.Time `json:"createdAt"`
-	ExpiresAt time.Time `json:"expiresAt"`
-	LastSeen  time.Time `json:"lastSeen"`
-	UserAgent string    `json:"userAgent"`
+	TokenHash string
+	PasskeyID string
+	CreatedAt time.Time // when the passkey was checked
+	ExpiresAt time.Time
+	LastSeen  time.Time
 }

@@ -2,5 +2,8 @@
 
 package main
 
-// dropPrivileges only matters in a Docker container, which runs Linux.
+// These only matter in a Docker container, which runs Linux.
+
 func dropPrivileges(string) error { return nil }
+
+func matchOwner(string, string) error { return nil }

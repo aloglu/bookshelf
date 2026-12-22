@@ -22,7 +22,13 @@ This folder holds the agreed direction for the 2.0 rework. Read this file first 
   - The shelf and the open book stay as a self-contained plain-JavaScript engine, ported from the study. It creates each spine once and only moves it, runs the flights with hand-built Web Animations, keeps text-bearing elements off compositor layers, and moves the eye with the book. A framework must never re-render these elements.
   - Everything around them is Svelte (with Vite): the header, settings, Add a book, the edit form, the stats page, sign-in, cards, sheets, toasts. They talk to the engine through a small explicit interface (open a book, refresh a spine, re-lay the shelves, put the book back).
   - Node is needed only to build the frontend; the Docker image builds it once and runs Go alone. The built files are embedded in the Go program.
-- **Sign-in:** like Inkubator. `BOOKSHELF_ADMIN_USER` (default `admin`) and `BOOKSHELF_ADMIN_PASSWORD` in the container's settings. Week-long session per device (HTTP-only cookie). Lockout for 15 minutes after repeated wrong passwords. The password changes by changing the variable and restarting. The server refuses to start without a password.
+- **Sign-in:** passkeys only (3.0, decided 2026-12-22; it replaced a user name and password from the container's settings). The owner is the app's only user and wanted the most secure choice without regard for backward compatibility, so there is no password, no other way in and no setting for it.
+  - **Passkeys** (`go-webauthn/webauthn`): discoverable, user verification required, no attestation. Each is tied to the host it was made at, taken from the origin the browser signs, so nothing about the address is configured. Browsers allow them only at https with a domain name or at `localhost`; anywhere else Bookshelf can be browsed, not signed in to.
+  - **The first passkey, and the way back when all are lost:** `bookshelf setup-code`, run where Bookshelf runs, prints a code that works once, for 15 minutes. Only its hash is kept (`setup-code` in the data folder) and it is never logged. A code only makes a passkey, which signs that device in.
+  - **Challenges** are signed by the server (five minutes, single use), so requests from strangers leave nothing stored.
+  - **Sessions** belong to a passkey and end with it. A week from the last use, the cookie sent again at most hourly; HttpOnly, SameSite=Strict, and Secure except at `localhost`.
+  - **Adding or removing a passkey** needs one used in the last ten minutes, so a browser left signed in isn't enough. The last passkey can't be removed.
+  - No proxy is trusted and no `X-Forwarded-*` header is read: with nothing to guess, there is no lockout to key on an address.
 - **Privacy is enforced by the server**, not by hiding controls: hidden books, and everything when the library is private, never leave the server for visitors.
 - **Go** is chosen on the merits (decided 2026-10-12), not to match another project: a small fast HTTP server and image work (covers, thumbnails, spine colours) from the standard library, one self-contained cross-built program for every platform and Docker, and pure-Go SQLite. Reusing the good 1.x code is a bonus.
 
@@ -103,7 +109,7 @@ On Unraid a data folder under `/mnt/user` goes through `shfs`, a FUSE layer with
 - Header and footer: name (inline Markdown, a hidden feature: nothing in the sheet says so), icon, icon beside the name; links under the name (Goodreads, The StoryGraph, Instagram, no others); footer text (inline Markdown) and Show the footer. A new library has no footer: empty and off.
 - Visitors: Access (private library; statistics; what is never shown); When they arrive (theme: Automatic, Day, Evening; sort and its direction); A book's page (address: ISBN, Hyphenated or Title, with the example as its hint); Search links (Open Library, Google Books, Goodreads, a switch each).
 - Your library: import (CSV, JSON, a Bookshelf archive), export (CSV, JSON, full archive with covers), backups (how often, how many to keep, the list, back up now, restore). Backups live in the data folder.
-- About: Account (signed in as …, sign out; the password is changed where Bookshelf runs); Version (the version and whether a newer one is out, check for updates); Bookshelf (one sentence on who made it and that its code is free, then Website and GitHub links).
+- About: Passkeys (each with its name, the address it works at and when it was last used; rename, remove, add; sign out); Version (the version and whether a newer one is out, check for updates); Bookshelf (one sentence on who made it and that its code is free, then Website and GitHub links).
 - Colours are picked in a panel of the app's own under the well (lib/colorpicker.js), for the walls, the ribbon and a book's spine: the browser's own picker opened wherever the window system put it (a corner of the screen on the owner's Linux desktop).
 
 **Interaction rules (both platforms, one system)**
@@ -159,8 +165,9 @@ Several books can be read at once (decided 2026-10-11), each with its own ribbon
 `books.notes_hidden` (schema 3) — the book's notes are kept from visitors, public or not.
 
 `settings` — one row of key/value pairs for everything in Settings. Notes add `notes` (visitors may read public notes; on), `timeline` (visitors may open All notes; off) and `startsPublic` (a new note starts public; off).
-`sessions` — signed-in devices (token hash, created, last seen, expires).
-`sign_in_attempts` — for the lockout.
+`owner` (schema 4, Bookshelf 3.0) — one random id, which the owner's passkeys are made for.
+`passkeys` (schema 4) — id, the site it was made at, its name, the credential (public key, counter and flags, as JSON), created, last used. Never in a backup or an archive.
+`sessions` — signed-in devices (token hash, the passkey they signed in with, created, last seen, expires); removed with their passkey.
 `backups` — recorded in the data folder as files; the list is read from there.
 
 ## API (draft for review)
@@ -169,8 +176,12 @@ Public (what visitors may see; the server filters hidden books and refuses every
 - `GET /api/library` — books, the public settings and the current reading.
 - `GET /covers/<id>` and `/covers/<id>/thumb`.
 
+Signing in:
+- `POST /api/session/options` (`{origin}`), `POST /api/session` (the passkey's answer).
+- `POST /api/passkeys/options`, `POST /api/passkeys` (make a passkey: with a setup code, or signed in with a passkey used in the last ten minutes, else 403 with `confirm`).
+
 Owner (signed in):
-- `POST /api/session`, `DELETE /api/session`.
+- `DELETE /api/session`, `GET /api/passkeys`, `PATCH /api/passkeys/<id>` (`{name}`), `DELETE /api/passkeys/<id>`.
 - `POST /api/books`, `PATCH /api/books/<id>`, `DELETE /api/books/<id>`, batch hide/show/remove.
 - `PUT /api/books/<id>/cover` (upload), `DELETE /api/books/<id>/cover`.
 - `GET /api/lookup?id=` (Open Library, then Google Books, through the server; an ISSN answers `periodical: true` with the ISSN read). Books are sent with one `identifier` field (ISBN or ISSN) and an `issue`; they come back with `isbn`, `issn`, `issue` and `identifier` (as shown).
@@ -318,7 +329,12 @@ Guides for people running Bookshelf, step by step, saying what they should see, 
 
 - 2026-10-24, **Bookshelf 2.1.1 released** (https://github.com/aloglu/bookshelf/releases/tag/v2.1.1): `v2.1.1-review` fast-forwarded into `main` after its CI passed (issues #5 and #6 closed by it), tag `v2.1.1`; images on `ghcr.io/aloglu/bookshelf` (`2.1.1`, `2`, `latest`, amd64 and arm64) and the programs for Linux, macOS and Windows, checked against `SHA256SUMS` and reporting 2.1.1. The release notes were written for the release page. The branch was deleted after the release.
 
+- 2026-12-22, `v3.0` branch started with an audit of the code (the server, the storage, the frontend around the shelf, CI and dependencies; the shelf and open-book engine was not read closely). Fixed, each in its own commit, with tests for the first three: cover names and colors in an imported file are checked, so a crafted archive can't pull other files into an export; a cover uploaded while an import or a restore runs is no longer swept away as unused; the library's own icon travels in backups and archives (it was broken after a restore on another computer); covers and icons are taken only as the request's body, as a form went past the 25 MB limit; Vite updated past GHSA-p4f5-76q4-ffq7. The audit also found that the cookie was never sent again, so a device was signed out after a week however often it was used; fixed with the sessions below.
+- 2026-12-22, **passkeys replace the user name and password** (see Sign-in under Architecture). Gone with them: `set-password`, `BOOKSHELF_ADMIN_USER`, `BOOKSHELF_ADMIN_PASSWORD`, `BOOKSHELF_TRUSTED_PROXIES`, the lockout and the slow-down. Schema 4 keeps the library and ends every session. The sign-in page has one button, or asks for a setup code where no passkey has been made; Settings → About lists the passkeys. Go tests use a software passkey (`internal/auth/authtest`), the browser tests a forged one and, in Chromium, the browser's virtual authenticator; the Docker smoke test makes one with a code from `docker exec`. The guides say that signing in needs https or `localhost`, and `docs/updating.md` how to move from 2.x.
+
 ## Follow-ups
+
+- **Before releasing 3.0:** try real passkeys on the owner's devices (iPhone Safari with iCloud Keychain, the desktop browsers, a password manager) at the https address, on a copy of the library; set the version to 3.0.0 in `web/package.json`; say in the release notes that the update needs an https address and `bookshelf setup-code`, and that 2.x can't open the library afterwards.
 
 - **Additional ISBN lookup sources (later, requested 2026-10-22):** assess sources beyond the existing Open Library → Google Books fallback, especially coverage of the owner's Turkish editions and availability when current sources miss or rate-limit. Compare coverage, API access/terms, limits and metadata quality before choosing providers. No lookup-provider changes in this correction.
 

@@ -49,8 +49,6 @@ services:
     ports:
       - "8080:8080"
     environment:
-      BOOKSHELF_ADMIN_USER: ${BOOKSHELF_ADMIN_USER:-admin}
-      BOOKSHELF_ADMIN_PASSWORD: "${BOOKSHELF_ADMIN_PASSWORD:?Set BOOKSHELF_ADMIN_PASSWORD}"
       PUID: ${PUID:-1000}
       PGID: ${PGID:-1000}
     volumes:
@@ -60,21 +58,9 @@ services:
 This opens Bookshelf to your whole home network (the `"8080:8080"` line), which
 is what you want on a Pi: you'll use it from other devices.
 
-Now the password. Create `.env` the same way (`nano .env`):
-
-```dotenv
-BOOKSHELF_ADMIN_PASSWORD=choose-a-long-password-of-your-own
-```
-
-and make it readable only by you:
-
-```bash
-chmod 600 .env
-```
-
 `PUID` and `PGID` default to `1000`, the first user on Raspberry Pi OS. If
-`id` shows other numbers for your user, add `PUID=...` and `PGID=...` lines to
-`.env`.
+`id` shows other numbers for your user, create a file called `.env` the same way
+(`nano .env`) with the lines `PUID=...` and `PGID=...`.
 
 ## Step 3: Start it
 
@@ -84,8 +70,30 @@ docker compose up -d
 
 The first start downloads Bookshelf. Then, on any device on your home network,
 open `http://raspberrypi.local:8080` (or the Pi's address, which
-`hostname -I` shows on the Pi). You'll see an empty shelf; click the **Sign
-in** icon at the top right and sign in as `admin` with your password.
+`hostname -I` shows on the Pi). You'll see an empty shelf.
+
+## Step 4: Make your passkey
+
+You sign in to Bookshelf with a passkey: your fingerprint, face or device PIN,
+or your password manager. There is no password. Browsers allow passkeys only at
+a secure address, so at `http://raspberrypi.local:8080` the shelf can be browsed
+but not signed in to.
+
+1. Give Bookshelf an `https://` address:
+   [Tailscale](remote-access.md#tailscale-just-for-you) if the shelf is only for
+   you, or a [Cloudflare Tunnel](remote-access.md#cloudflare-tunnel-a-public-address-without-opening-your-router)
+   if visitors should see it. Use this address from now on, at home too.
+2. On the Pi, ask Bookshelf for a setup code:
+
+   ```bash
+   docker compose exec bookshelf bookshelf setup-code
+   ```
+
+3. Open the `https://` address, click the **Sign in** icon at the top right,
+   type the code, click **Make a passkey** and follow what your browser asks.
+
+You're now signed in. The code works once, for 15 minutes; if it runs out, ask
+for another.
 
 ## Everyday use
 
@@ -99,5 +107,4 @@ full export, to another computer now and then. See [Backups](backups.md).
 ## Next
 
 - [Using Bookshelf](using-bookshelf.md)
-- [Putting your shelf online](remote-access.md): a web address for visitors.
 - [Updating](updating.md)

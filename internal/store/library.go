@@ -9,7 +9,7 @@ import (
 )
 
 // Library is everything that makes up a library, for backups, exports,
-// imports and restores. Sessions are never part of it.
+// imports and restores. Passkeys and sessions are never part of it.
 type Library struct {
 	Books    []Book    `json:"books"`
 	Readings []Reading `json:"readings"`
@@ -28,7 +28,7 @@ func (s *Snapshot) Library() Library {
 }
 
 // Replace swaps the whole library for lib, in one transaction (a restore).
-// Signed-in sessions are kept.
+// Passkeys and signed-in sessions are kept.
 func (s *Store) Replace(ctx context.Context, lib Library) error {
 	if err := lib.Settings.Validate(); err != nil {
 		return invalid("The backup's settings aren't valid: %s", err.Error())
