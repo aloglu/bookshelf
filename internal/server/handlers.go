@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -224,16 +223,7 @@ func (s *Server) putCover(w http.ResponseWriter, r *http.Request) {
 		s.failErr(w, r, store.ErrNotFound)
 		return
 	}
-	var src io.Reader = http.MaxBytesReader(w, r.Body, covers.MaxUpload+1)
-	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt == "multipart/form-data" {
-		f, _, err := r.FormFile("cover")
-		if err != nil {
-			fail(w, http.StatusUnprocessableEntity, "Choose an image for the cover.")
-			return
-		}
-		defer f.Close()
-		src = f
-	}
+	src := http.MaxBytesReader(w, r.Body, covers.MaxUpload+1)
 	if err := s.saveCover(r, id, src); err != nil {
 		if errors.Is(err, covers.ErrNotImage) || strings.Contains(err.Error(), "covers can be up to") || strings.Contains(err.Error(), "larger than") {
 			fail(w, http.StatusUnprocessableEntity, err.Error())

@@ -6,7 +6,6 @@ import (
 	"html"
 	"io"
 	"io/fs"
-	"mime"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -21,16 +20,7 @@ import (
 // the web app manifest, which also carries the library's name.
 
 func (s *Server) putIcon(w http.ResponseWriter, r *http.Request) {
-	var src io.Reader = http.MaxBytesReader(w, r.Body, covers.MaxUpload+1)
-	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt == "multipart/form-data" {
-		f, _, err := r.FormFile("icon")
-		if err != nil {
-			fail(w, http.StatusUnprocessableEntity, "Choose a picture for the icon.")
-			return
-		}
-		defer f.Close()
-		src = f
-	}
+	src := http.MaxBytesReader(w, r.Body, covers.MaxUpload+1)
 	name, err := covers.SaveIcon(s.IconDir(), src)
 	if err != nil {
 		if errors.Is(err, covers.ErrNotImage) || strings.Contains(err.Error(), "larger than") || strings.Contains(err.Error(), "pixels on a side") {
