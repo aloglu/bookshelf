@@ -87,9 +87,11 @@ func DefaultSettings() Settings {
 
 var (
 	hexColor = regexp.MustCompile(`^#[0-9a-f]{6}$`)
-	woods    = []string{"oak", "walnut", "maple", "ash", "pine", "cherry", "teak", "mahogany", "ebony"}
-	sources  = []string{"openlibrary", "google", "goodreads"}
-	iconName = regexp.MustCompile(`^[0-9a-f]{16}$`)
+	// A cover's file name, never a path: exports and backups read the file it names.
+	coverName = regexp.MustCompile(`^[^./\\:][^/\\:]*\.webp$`)
+	woods     = []string{"oak", "walnut", "maple", "ash", "pine", "cherry", "teak", "mahogany", "ebony"}
+	sources   = []string{"openlibrary", "google", "goodreads"}
+	iconName  = regexp.MustCompile(`^[0-9a-f]{16}$`)
 )
 
 // upgrade brings settings saved before 2.0.5 up to date: there the bookcase's parts only showed while its

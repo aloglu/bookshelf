@@ -268,3 +268,33 @@ func TestDue(t *testing.T) {
 		t.Fatal("due with backups turned off")
 	}
 }
+
+// A file made by hand can name anything as a book's cover. Nothing outside the
+// covers folder may reach the next export or backup, and those stay readable.
+func TestAnImportedCoverIsOnlyEverAFileName(t *testing.T) {
+	for _, cover := range []string{"../secret.webp", `..\secret.webp`, "/etc/passwd", "secret.txt", ".hidden.webp", "C:x.webp"} {
+		b, st, dir := setup(t)
+		os.WriteFile(filepath.Join(dir, "secret.webp"), []byte("TOP SECRET"), 0o600)
+		lib := store.Library{Settings: store.DefaultSettings(), Books: []store.Book{{ID: "x", Title: "X", Cover: cover, SpineColor: "red;}", SpineTextColor: "#ffffff"}}}
+		var trap bytes.Buffer
+		if err := archive.Write(&trap, lib, t.TempDir(), "test", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if added, _, err := importFile(b, "trap.bookshelf", trap.Bytes()); err != nil || added != 1 {
+			t.Fatalf("%s: import: %d %v", cover, added, err)
+		}
+		if bk := st.Snapshot().Books[0]; bk.Cover != "" || bk.SpineColor != "" || bk.SpineTextColor != "#ffffff" {
+			t.Fatalf("%s: kept as %q, %q, %q", cover, bk.Cover, bk.SpineColor, bk.SpineTextColor)
+		}
+		var out bytes.Buffer
+		if err := archive.Write(&out, st.Snapshot().Library(), b.CoversDir, "test", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(out.Bytes(), []byte("TOP SECRET")) {
+			t.Fatalf("%s: the export holds a file from outside the covers folder", cover)
+		}
+		if _, err := archive.Open(bytes.NewReader(out.Bytes()), int64(out.Len())); err != nil {
+			t.Fatalf("%s: the export can't be opened again: %v", cover, err)
+		}
+	}
+}

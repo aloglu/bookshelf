@@ -112,6 +112,15 @@ func insertLibrary(ctx context.Context, tx *sql.Tx, snap *Snapshot, lib Library,
 			}
 			return 0, 0, invalid("“%s” appears twice in the backup.", b.Title)
 		}
+		// A file can say anything: a cover that isn't a plain file name, or a color that isn't one, is let go.
+		if !coverName.MatchString(b.Cover) {
+			b.Cover = ""
+		}
+		for _, c := range []*string{&b.SpineColor, &b.SpineTextColor, &b.SpineColorOverride} {
+			if !hexColor.MatchString(*c) {
+				*c = ""
+			}
+		}
 		id := b.ID
 		if _, taken := work.byID[id]; taken || id == "" {
 			id = newID()
