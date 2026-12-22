@@ -298,3 +298,31 @@ func TestAnImportedCoverIsOnlyEverAFileName(t *testing.T) {
 		}
 	}
 }
+
+// A cover being uploaded is in the folder a moment before its book names it.
+// An import or a restore in that moment leaves it alone, and still clears away
+// the covers it left without a book.
+func TestAnUploadUnderWaySurvivesImportsAndRestores(t *testing.T) {
+	b, st, _ := setup(t)
+	first, _ := b.Create(Manual) // an empty library
+	aus, _ := fill(t, b, st)
+	upload, err := covers.Save(b.CoversDir, "upload", bytes.NewReader(pngCover()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := importFile(b, "x.csv", []byte("title\nStoner\n")); err != nil {
+		t.Fatal(err)
+	}
+	if !fileExists(filepath.Join(b.CoversDir, upload.Name)) {
+		t.Fatal("an import removed a cover being uploaded")
+	}
+	if err := b.Restore(ctx, first.Name); err != nil {
+		t.Fatal(err)
+	}
+	if !fileExists(filepath.Join(b.CoversDir, upload.Name)) {
+		t.Fatal("a restore removed a cover being uploaded")
+	}
+	if fileExists(filepath.Join(b.CoversDir, aus.Cover)) || fileExists(filepath.Join(b.CoversDir, covers.ThumbName(aus.Cover))) {
+		t.Fatal("the cover of a book that is gone was left behind")
+	}
+}

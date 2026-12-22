@@ -220,6 +220,7 @@ func (b *Backups) restore(ctx context.Context, r io.ReaderAt, size int64) error 
 	if _, err := b.create(BeforeRestore); err != nil {
 		return fmt.Errorf("back up before restoring: %w", err)
 	}
+	before := b.Store.Snapshot()
 	written, err := a.Extract(b.CoversDir)
 	if err != nil {
 		b.removeCovers(written)
@@ -229,7 +230,13 @@ func (b *Backups) restore(ctx context.Context, r io.ReaderAt, size int64) error 
 		b.removeCovers(written)
 		return err
 	}
-	b.cleanCovers(0)
+	var replaced []string
+	for _, bk := range before.Books {
+		if bk.Cover != "" {
+			replaced = append(replaced, bk.Cover, covers.ThumbName(bk.Cover))
+		}
+	}
+	b.removeUnused(replaced)
 	return nil
 }
 
@@ -237,6 +244,24 @@ func (b *Backups) removeCovers(names []string) {
 	for _, n := range names {
 		os.Remove(filepath.Join(b.CoversDir, n))
 	}
+}
+
+// removeUnused removes those of the named cover files that no book uses. It
+// looks at nothing else in the folder: a cover being uploaded right now is
+// there before its book says so, and is only ever swept up by CleanCovers.
+func (b *Backups) removeUnused(names []string) {
+	used := b.usedCovers()
+	b.removeCovers(slices.DeleteFunc(names, func(n string) bool { return used[n] }))
+}
+
+func (b *Backups) usedCovers() map[string]bool {
+	used := map[string]bool{}
+	for _, bk := range b.Store.Snapshot().Books {
+		if bk.Cover != "" {
+			used[bk.Cover], used[covers.ThumbName(bk.Cover)] = true, true
+		}
+	}
+	return used
 }
 
 // Import adds the books in a file (a .bookshelf archive, or CSV or JSON)
@@ -289,7 +314,7 @@ func (b *Backups) Import(ctx context.Context, filename string, r io.ReaderAt, si
 		b.removeCovers(written)
 		return 0, 0, err
 	}
-	b.cleanCovers(0) // covers of books that were skipped
+	b.removeUnused(written) // covers of books that were skipped
 	return added, skipped, nil
 }
 
@@ -298,16 +323,7 @@ func (b *Backups) Import(ctx context.Context, filename string, r io.ReaderAt, si
 func (b *Backups) CleanCovers(age time.Duration) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.cleanCovers(age)
-}
-
-func (b *Backups) cleanCovers(age time.Duration) {
-	used := map[string]bool{}
-	for _, bk := range b.Store.Snapshot().Books {
-		if bk.Cover != "" {
-			used[bk.Cover], used[covers.ThumbName(bk.Cover)] = true, true
-		}
-	}
+	used := b.usedCovers()
 	entries, err := os.ReadDir(b.CoversDir)
 	if err != nil {
 		return
