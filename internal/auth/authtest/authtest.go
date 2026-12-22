@@ -20,6 +20,7 @@ type Passkey struct {
 	Owner   []byte // the owner's id it was made with
 	Count   uint32 // how often it was used; 0 for a passkey that doesn't count, as synced ones don't
 	Unasked bool   // answers without checking that it is the owner
+	Synced  bool   // kept by a password manager that copies it to the owner's other devices, soon after it is made
 }
 
 // Options are what the server's options hold that a passkey needs.
@@ -62,6 +63,12 @@ func (p *Passkey) authData(origin string, attested []byte) []byte {
 	flags := byte(0x01) // someone was there
 	if !p.Unasked {
 		flags |= 0x04 // and it was the owner
+	}
+	if p.Synced {
+		flags |= 0x08 // may be copied
+		if attested == nil {
+			flags |= 0x10 // and has been
+		}
 	}
 	if attested != nil {
 		flags |= 0x40

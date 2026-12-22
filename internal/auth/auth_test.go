@@ -180,6 +180,22 @@ func TestACopiedPasskey(t *testing.T) {
 	}
 }
 
+// An iPhone's passkeys, and most password managers', are copied to the owner's
+// other devices and never count their uses.
+func TestASyncedPasskey(t *testing.T) {
+	a, _ := setup(t)
+	k := authtest.New()
+	k.Synced = true
+	if _, err := a.Create(ctx, k.Make(options(t, a.CreationOptions, home), home), "iPhone", ""); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := a.try(t, k, home); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestASessionInUseGoesOn(t *testing.T) {
 	a, now := setup(t)
 	k, _ := made(t, a, home)

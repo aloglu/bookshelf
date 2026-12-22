@@ -55,6 +55,9 @@ test("passkeys are named, added and removed in Settings", async ({ page, browser
   await names.last().press("Enter");
   await page.reload();
   await expect(names.last()).toHaveValue("My laptop");
+  await names.last().fill("");
+  await names.last().press("Enter");
+  await expect(names.last()).toHaveValue("My laptop");
   await button(page, "Add a passkey").click();
   await expect(page.getByText("This device already has a passkey for this library.")).toBeVisible();
 
@@ -81,7 +84,9 @@ test("an old sign-in asks for the passkey again before adding or removing one", 
   const signedIn = page.waitForResponse((r) => r.url() === origin + "/api/session" && r.request().method() === "POST");
   await page.route("**/api/passkeys/*", (route) => (asked++ ? route.continue() : route.fulfill({ status: 403, json: { error: "Use your passkey again.", confirm: true } })));
   await page.goto("/settings/about");
-  const rows = page.locator(".passkeys li"), before = await rows.count();
+  const rows = page.locator(".passkeys li");
+  await expect(rows.filter({ hasText: "signed in here" })).toHaveCount(1); // the list is there
+  const before = await rows.count();
   await button(page, "Add a passkey").click();
   expect((await signedIn).status()).toBe(204);
   await expect(page.getByText("Now make the new passkey.")).toBeVisible();

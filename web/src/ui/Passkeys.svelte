@@ -44,8 +44,10 @@
     toast(`“${p.name}” no longer signs in`);
     await load();
   });
-  const rename = (p, name) => act(async () => {
-    if (name.trim() === p.name) return;
+  const rename = (p, input) => act(async () => {
+    const name = input.value.trim();
+    input.value = p.name;   // until the server has the new one; an empty name keeps the old
+    if (!name || name === p.name) return;
     await api("PATCH", `/api/passkeys/${p.id}`, { name });
     savedToast();
     await load();
@@ -66,7 +68,7 @@
       <li>
         <span>
           <input class="inp" aria-label="Name of this passkey" value={p.name} maxlength="60" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"
-            onchange={(e) => rename(p, e.target.value)} onkeydown={(e) => { if (e.key === "Enter") e.target.blur(); }}>
+            onchange={(e) => rename(p, e.target)} onkeydown={(e) => { if (e.key === "Enter") e.target.blur(); }}>
           <small>{p.site} · {p.current ? "signed in here" : `last used ${shortDate(Date.parse(p.usedAt))}`}</small>
         </span>
         {#if removing === p.id}
